@@ -33,6 +33,10 @@ setup(
         'console_scripts': [
             'ViOTUcluster=ViOTUcluster.viotucluster_cli:main',
             'ViOTUcluster_AllinOne=ViOTUcluster.viotucluster_allinone_cli:main',
+            'ViOTUcluster_Capsid=ViOTUcluster.capsid_cli:main',
+            'ViOTUcluster_Hallmark=ViOTUcluster.hallmark:main',
+            'ViOTUcluster_Discover=ViOTUcluster.discovery:main',
+            'ViOTUcluster_Downstream=ViOTUcluster.downstream:main',
         ],
     },
     license="GPL-2.0",
@@ -43,12 +47,19 @@ setup(
         "pandas>=1.3.0",
         "packaging",
     ],
+    extras_require={
+        "discovery": ["pyhmmer==0.10.14", "pyrodigal-gv==0.3.2", "pyrodigal==3.6.3"],
+        "capsid": [
+            "esmcapsid-inference @ git+https://github.com/liusihang/ESMCapsid.git@e0faccffb052cfa9edc98d12dcacd5c5144ff4fb#subdirectory=Inference",
+            "peft>=0.14,<0.18",
+        ],
+    },
     author="Sihang Liu",
     author_email="liusihang@tongji.edu.cn",
     description="ViOTUcluster: A high-speed, all-in-one solution for viromic analysis",
     long_description=read_long_description(),
     long_description_content_type="text/markdown",
-    package_data={'': ['Modules/*', 'ViOTUcluster/*']},
+    package_data={'ViOTUcluster._vendor.virsorter': ['*.json', 'LICENSE'], '': ['Modules/*', 'ViOTUcluster/*']},
     url="https://github.com/liusihang/ViOTUcluster",
     classifiers=[
         "Development Status :: 4 - Beta",

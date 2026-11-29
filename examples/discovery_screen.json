@@ -1,0 +1,7 @@
+{
+  "s_model": "/path/to/ESMCapsid-S",
+  "device": "cuda",
+  "batch_size": 4,
+  "screen_max_tokens": 1022,
+  "screen_token_budget": 4096
+}

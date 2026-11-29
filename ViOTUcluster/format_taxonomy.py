@@ -33,7 +33,9 @@ def parse_lineage(lineage_str: str) -> Dict[str, Optional[str]]:
     if not s:
         return result
 
-    tokens = [token.strip() for token in s.split(';') if token.strip()]
+    # geNomad 1.8 emits Viruses + six fixed positional ranks. Preserve empty
+    # ranks: removing them shifts every descendant into the wrong column.
+    tokens = [token.strip() for token in s.split(';')]
     is_kv = any(('=' in token) or (':' in token) for token in tokens)
 
     if is_kv:
@@ -51,6 +53,8 @@ def parse_lineage(lineage_str: str) -> Dict[str, Optional[str]]:
             if key in ALIASES:
                 result[ALIASES[key]] = value
     else:
+        if tokens and tokens[0].casefold() == 'viruses':
+            tokens = tokens[1:]
         for i, level in enumerate(LEVELS):
             if i < len(tokens):
                 value = tokens[i].strip()
@@ -101,7 +105,8 @@ def format_taxonomy(input_csv: str, output_file: str, abundance_csv: Optional[st
     tax_df = pd.DataFrame(list(parsed.values), columns=LEVELS)
 
     out = pd.concat([df[['seq_name']].reset_index(drop=True), tax_df], axis=1)
-    out = out.apply(fill_row_hierarchy, axis=1)
+    if not out.empty:
+        out = out.apply(fill_row_hierarchy, axis=1)
 
     out = out.rename(columns={'seq_name': 'OTU'})
     out = out[['OTU'] + LEVELS]

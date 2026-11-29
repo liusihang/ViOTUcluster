@@ -33,12 +33,10 @@ for record in SeqIO.parse(fasta, "fasta"):
     if record_id in csv_values:
         matches.append(record)
 
-# If matching sequences are found, save them to a new FASTA file
-if matches:
-    output_fasta_filename = os.path.join(OUT_DIR, f"{Inputname}_filtered.fasta")
-    SeqIO.write(matches, output_fasta_filename, "fasta")
-
-    # Ensure the output FASTA file is formatted correctly
-    format_fasta(output_fasta_filename)
+# Always replace the previous selection, including an empty result when
+# re-running cross-validation with a new hallmark evidence table.
+output_fasta_filename = os.path.join(OUT_DIR, f"{Inputname}_filtered.fasta")
+SeqIO.write(matches, output_fasta_filename, "fasta")
+format_fasta(output_fasta_filename)
 
 print("All file were be processed.")

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 
 # Enable error handling: exit the script if any command fails
-set -e
+set -Ee -o pipefail
 trap 'echo "[❌] An error occurred. Exiting..."; exit 1;' ERR
 
 : "${SAMBAMBA_SAVE_INTERMEDIATE:=false}"
 VIOTUCLUSTER_PYTHON=${VIOTUCLUSTER_PYTHON:-python}
+ALIGN_THREADS=${ALIGN_THREADS:-${THREADS}}
+VIEW_THREADS=${VIEW_THREADS:-${THREADS}}
+SORT_THREADS=${SORT_THREADS:-${THREADS}}
+shopt -s nullglob
 
 run_vrhyme() {
   local nested_prefix
@@ -14,7 +18,7 @@ run_vrhyme() {
 
   if command -v vRhyme >/dev/null 2>&1; then
     vRhyme "$@"
-    return 0
+    return $?
   fi
 
   nested_prefix="${CONDA_PREFIX:-}/envs/vRhyme"
@@ -23,7 +27,7 @@ run_vrhyme() {
     for managed_prefix in "$nested_prefix" "$sidecar_prefix"; do
       if [ -x "$managed_prefix/bin/vRhyme" ]; then
         PATH="$managed_prefix/bin:$PATH" "$managed_prefix/bin/vRhyme" "$@"
-        return 0
+        return $?
       fi
     done
   fi
@@ -32,8 +36,13 @@ run_vrhyme() {
   return 1
 }
 
-# Perform Binning analysis
-for FILE in $FILES; do
+# The downstream runner supplies one exact path, including possible spaces.
+if [ -n "${VIOTUCLUSTER_SINGLE_FILE:-}" ]; then
+  INPUT_FILES=("$VIOTUCLUSTER_SINGLE_FILE")
+else
+  read -r -a INPUT_FILES <<< "$FILES"
+fi
+for FILE in "${INPUT_FILES[@]}"; do
   echo "[🔄] Processing $FILE"
 
   BASENAME=$(basename "$FILE" .fa)
@@ -62,17 +71,22 @@ for FILE in $FILES; do
     bwa index -p "$OUT_DIR/Binning/assembly_index" "$OUT_DIR/${BASENAME}_filtered.fasta" >> "${OUTPUT_DIR}/Log/Binning_merge.log" 2>&1
 
     echo "[🔄] Running alignment and sorting for ${BASENAME}..."
-    if [ "$SAMBAMBA_SAVE_INTERMEDIATE" = true ]; then
+    if [ "${VIOTUCLUSTER_SERIAL_ALIGNMENT:-false}" = true ]; then
+      bwa mem -t "$ALIGN_THREADS" "$OUT_DIR/Binning/assembly_index" "$Read1" "$Read2" > "$OUT_DIR/Binning/alignment.sam"
+      sambamba view -S -f bam -t "$VIEW_THREADS" -o "$OUT_DIR/Binning/alignment.unsorted.bam" "$OUT_DIR/Binning/alignment.sam"
+      sambamba sort -t "$SORT_THREADS" -o "$OUT_DIR/Binning/alignment.sorted.bam" "$OUT_DIR/Binning/alignment.unsorted.bam"
+      rm -f "$OUT_DIR/Binning/alignment.sam" "$OUT_DIR/Binning/alignment.unsorted.bam"
+    elif [ "$SAMBAMBA_SAVE_INTERMEDIATE" = true ]; then
       INTERMEDIATE_BAM="$OUT_DIR/Binning/alignment.unsorted.bam"
       echo "[💾] Storing intermediate BAM for ${BASENAME} to avoid sambamba piping limits..." >> "${OUTPUT_DIR}/Log/Binning_merge.log"
       rm -f "$INTERMEDIATE_BAM"
-      bwa mem -t "${THREADS}" "$OUT_DIR/Binning/assembly_index" "$Read1" "$Read2" 2>> "${OUTPUT_DIR}/Log/Binning_merge.log" | \
-        sambamba view -S -f bam -t "${THREADS}" -o "$INTERMEDIATE_BAM" /dev/stdin 2>> "${OUTPUT_DIR}/Log/Binning_merge.log"
-      sambamba sort -t "${THREADS}" -o "$OUT_DIR/Binning/alignment.sorted.bam" "$INTERMEDIATE_BAM" 2>> "${OUTPUT_DIR}/Log/Binning_merge.log"
+      bwa mem -t "$ALIGN_THREADS" "$OUT_DIR/Binning/assembly_index" "$Read1" "$Read2" 2>> "${OUTPUT_DIR}/Log/Binning_merge.log" | \
+        sambamba view -S -f bam -t "$VIEW_THREADS" -o "$INTERMEDIATE_BAM" /dev/stdin 2>> "${OUTPUT_DIR}/Log/Binning_merge.log"
+      sambamba sort -t "$SORT_THREADS" -o "$OUT_DIR/Binning/alignment.sorted.bam" "$INTERMEDIATE_BAM" 2>> "${OUTPUT_DIR}/Log/Binning_merge.log"
     else
-      bwa mem -t "${THREADS}" "$OUT_DIR/Binning/assembly_index" "$Read1" "$Read2" 2>> "${OUTPUT_DIR}/Log/Binning_merge.log" | \
-        sambamba view -S -f bam -t "${THREADS}" /dev/stdin 2>> "${OUTPUT_DIR}/Log/Binning_merge.log" | \
-        sambamba sort -t "${THREADS}" -o "$OUT_DIR/Binning/alignment.sorted.bam" /dev/stdin 2>> "${OUTPUT_DIR}/Log/Binning_merge.log"
+      bwa mem -t "$ALIGN_THREADS" "$OUT_DIR/Binning/assembly_index" "$Read1" "$Read2" 2>> "${OUTPUT_DIR}/Log/Binning_merge.log" | \
+        sambamba view -S -f bam -t "$VIEW_THREADS" /dev/stdin 2>> "${OUTPUT_DIR}/Log/Binning_merge.log" | \
+        sambamba sort -t "$SORT_THREADS" -o "$OUT_DIR/Binning/alignment.sorted.bam" /dev/stdin 2>> "${OUTPUT_DIR}/Log/Binning_merge.log"
     fi
 
     sambamba index -t "${THREADS}" "$OUT_DIR/Binning/alignment.sorted.bam" 2>> "${OUTPUT_DIR}/Log/Binning_merge.log"
@@ -97,16 +111,30 @@ for FILE in $FILES; do
       rm -rf "$VRHYME_DIR"
     fi
 
-    run_vrhyme -i "$OUT_DIR/${BASENAME}_filtered.fasta" \
+    VRHYME_CALL_LOG="$OUT_DIR/Binning/vrhyme-call.log"
+    if run_vrhyme -i "$OUT_DIR/${BASENAME}_filtered.fasta" \
                -b "$OUT_DIR/Binning/alignment.sorted.bam" \
                -t "${THREADS_PER_FILE}" \
-               -o "$VRHYME_DIR"
+               -o "$VRHYME_DIR" > "$VRHYME_CALL_LOG" 2>&1; then
+      cat "$VRHYME_CALL_LOG"
+    else
+      VRHYME_STATUS=$?
+      cat "$VRHYME_CALL_LOG"
+      if [ "$VRHYME_STATUS" -eq 1 ] && grep -Eq 'Error: [01] scaffolds at least [0-9]+ bp were found\. Requires at least 2\.' "$VRHYME_CALL_LOG"; then
+        echo "[ℹ️] Too few eligible scaffolds for vRhyme; retaining all input contigs as unbinned."
+        cp "$VRHYME_CALL_LOG" "$OUT_DIR/Binning/insufficient_eligible_contigs.txt"
+      else
+        exit "$VRHYME_STATUS"
+      fi
+    fi
 
     #conda deactivate
   fi
 
   # Determine if reassembly is needed
-  if [ "$REASSEMBLE" = true ]; then
+  mkdir -p "$VRHYME_DIR/vRhyme_best_bins_fasta"
+  BIN_FILES=("$VRHYME_DIR/vRhyme_best_bins_fasta/"*.fasta)
+  if [ "$REASSEMBLE" = true ] && [ "${#BIN_FILES[@]}" -gt 0 ]; then
     echo "[🔄] Starting reassembly for $BASENAME..."
     ALL_BINS_FA="$OUT_DIR/Binning/summary_bins_contigs.fa"
     cat "$VRHYME_DIR/vRhyme_best_bins_fasta/"*.fasta > "$ALL_BINS_FA"

@@ -1,0 +1,17 @@
+name: viotucluster-discovery-gpu
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - pip
+  - numpy
+  - pandas
+  - biopython
+  - packaging
+  - pip:
+      - torch==2.9.0
+      - transformers==4.48.1
+      - safetensors
+      - peft>=0.14,<0.18
+      - git+https://github.com/liusihang/ESMCapsid.git@e0faccffb052cfa9edc98d12dcacd5c5144ff4fb#subdirectory=Inference

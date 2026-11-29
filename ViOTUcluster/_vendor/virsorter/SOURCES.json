@@ -1,0 +1,101 @@
+{
+  "origin": "https://github.com/liusihang/VirSorter2-pyhmmerAcc",
+  "expected_lineage": "75e9b70143040243d0975c038b6caf3c416ee2e9",
+  "source_surface": "em fixed deployed package, 2026-11-29; exact source hashes below",
+  "license": "GPL-2.0",
+  "changes": [
+    "Remove CLI decorators and process-global argv; main(argv) takes explicit argv for former argv-based helpers",
+    "Replace virsorter imports with package-local scientific kernels",
+    "Cache RF models and limit their threads to the worker CPU allocation",
+    "Default config frozen from active em template; DBDIR supplied by caller",
+    "Index HMM rows once while preserving source row order for per-contig boundary queries",
+    "Cache parsed GFF across group/classification phases",
+    "Write boundary output to the passed Python stdout stream instead of /dev/stdout"
+  ],
+  "files": {
+    "utils.py": {
+      "source": "utils.py",
+      "source_sha256": "b8053a557814fb768bb89a9b44473803721e1d8b09c9915680f5b314d0e8e8cc"
+    },
+    "extract_feature_from_gff.py": {
+      "source": "scripts/extract-feature-from-gff.py",
+      "source_sha256": "fdbd603e09ba2c8a59e9acd9e3ffcf317fd7b7c2b01385ac50217b1fe63a85db"
+    },
+    "add_unaligned_to_hmm_featrues.py": {
+      "source": "scripts/add-unaligned-to-hmm-featrues.py",
+      "source_sha256": "c462bea03f44b3c1d42ba640499f84ea4c291b03e9cab44a56525d5883c1c079"
+    },
+    "merge_hmm_gff_features.py": {
+      "source": "scripts/merge-hmm-gff-features.py",
+      "source_sha256": "e1efa990bd4c7564b9cc123f9e1dda0525772c694e92e004cf5a4162729bb0ee"
+    },
+    "classify.py": {
+      "source": "scripts/classify.py",
+      "source_sha256": "414da1a01f913952489ae9e346d999c63437661d1d53fcf6f40b5afd86328f75"
+    },
+    "pick_viral_contig_from_clf.py": {
+      "source": "scripts/pick-viral-contig-from-clf.py",
+      "source_sha256": "a170589242897c5109d0a01f938284c21d3a135be7d79ee0c32236c812a1f554"
+    },
+    "add_extra_to_fullseq_fasta_header.py": {
+      "source": "scripts/add-extra-to-fullseq-fasta-header.py",
+      "source_sha256": "a9ad6287586ca74fb9e29ab2b98ea8af8fd4b651293ffff42fbe64099aa8166e"
+    },
+    "get_hallmark_cnt_for_each_seq.py": {
+      "source": "scripts/get-hallmark-cnt-for-each-seq.py",
+      "source_sha256": "2b61615a0eddb6681234395e92d207b59ef04a14558c1d81fe85e65a6f1afda2"
+    },
+    "get_seq_w_lt2gene_w_hallmark.py": {
+      "source": "scripts/get-seq-w-lt2gene-w-hallmark.py",
+      "source_sha256": "81c448587fa82b28e9f8db5dd1f0a639e92dbf78f7faccf35d4d2e984a7e6bec"
+    },
+    "add_extra_to_lt2gene_fasta_header.py": {
+      "source": "scripts/add-extra-to-lt2gene-fasta-header.py",
+      "source_sha256": "b392c824afd61b00210a8f13b3b9c5057d21c7763b064b524d85b3845b7e0dc1"
+    },
+    "provirus.py": {
+      "source": "scripts/provirus.py",
+      "source_sha256": "d79e9ff6b154e105e29064dc52c7f320166546e452d8b4c5d36ccc1de8ca5c0a"
+    },
+    "merge_provirus_from_groups.py": {
+      "source": "scripts/merge-provirus-from-groups.py",
+      "source_sha256": "dc5ae2712c24d6588d2f8d693ac6d042b3c578313dc5f7143b95138d95100fa2"
+    },
+    "extract_provirus_seqs.py": {
+      "source": "scripts/extract-provirus-seqs.py",
+      "source_sha256": "7207d975ff129f3b39f42e3da4431362c625d807286bea725b917859d0229a41"
+    },
+    "add_suffix_seqname_keep_desc.py": {
+      "source": "scripts/add-suffix-seqname-keep-desc.py",
+      "source_sha256": "c2c5e6e867ee28757fcc3b5ab348c4be6d4c9a1197612a1abedf5fdf5e81860c"
+    },
+    "classify_trimed.py": {
+      "source": "scripts/classify-trimed.py",
+      "source_sha256": "a434cfa08e63b4f8193fa64bed8750fb1a9730ee22b8f87796a6a7a06bd2c519"
+    },
+    "merge_clf_from_groups.py": {
+      "source": "scripts/merge-clf-from-groups.py",
+      "source_sha256": "295c51403cd4656eccea331bc62239775606bf83ad8c5ca606445737d398c696"
+    },
+    "merge_clf_trim_from_groups.py": {
+      "source": "scripts/merge-clf-trim-from-groups.py",
+      "source_sha256": "3905af1e944ec135c0db2420521f97deae14d3deb84d0bd3f1505dc0eedca0d9"
+    },
+    "add_extra_to_table.py": {
+      "source": "scripts/add-extra-to-table.py",
+      "source_sha256": "8eb91bef49fe1f076ec3320b233d41d296cee2680379810ca07ecb3c31b3e438"
+    },
+    "filter_score_table.py": {
+      "source": "scripts/filter-score-table.py",
+      "source_sha256": "48ff701a0bbce6e8024b8f1d90f0938cd65505cabd655c3e33574782032c229c"
+    },
+    "keep_original_seq.py": {
+      "source": "scripts/keep-original-seq.py",
+      "source_sha256": "c6b49d091645591c0a98cc8264e20c143b41a7310dd9a39c7897abfa1af3f48f"
+    },
+    "finalize_boundary_file.py": {
+      "source": "scripts/finalize-boundary-file.py",
+      "source_sha256": "4f64bac06a1ac7dccbc9d6e48e48657172a0e3111a3797e4c73e9196da71cfd2"
+    }
+  }
+}

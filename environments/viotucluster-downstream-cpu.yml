@@ -1,0 +1,32 @@
+name: viotucluster-downstream-cpu
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.8
+  - pip
+  - biopython>=1.79
+  - pandas>=1.3,<2.1
+  - packaging
+  - numpy=1.23.5
+  - scikit-learn=0.22.1
+  - pyrodigal=3.6.3
+  - pyrodigal-gv=0.3.2
+  - genomad=1.8.0
+  - tensorflow=2.11.1=cpu_py38h66f0ec1_0
+  - checkv=1.0.3
+  - diamond
+  - hmmer!=3.3.1
+  - bwa
+  - sambamba
+  - blast
+  - drep=3.5.0
+  # fastANI links libopenblas.so.0 even when NumPy resolves to MKL.
+  - libopenblas
+  - checkm-genome=1.2.2
+  - prodigal
+# Binning uses the existing separately managed environments/vrhyme.yml runtime.
+# No VirSorter package or Snakemake dependency is needed for this route.
+# Set CHECKM_DATA_DIR to an existing complete CheckM database before creation
+# to prevent Bioconda's post-link script from downloading a second copy.

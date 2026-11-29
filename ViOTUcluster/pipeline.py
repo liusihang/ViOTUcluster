@@ -115,6 +115,8 @@ class ViOTUclusterPipeline:
         assemble_jobs: int = DEFAULT_ASSEMBLE_JOBS,
         module_timeout_seconds: Optional[int] = DEFAULT_MODULE_TIMEOUT_SECONDS,
         sample_type: str = "Mix",
+        capsid_config: Optional[str] = None,
+        hallmark_config: Optional[str] = None,
     ):
         """
         Initialize the pipeline with configuration.
@@ -151,6 +153,8 @@ class ViOTUclusterPipeline:
         self.module_timeout_seconds = module_timeout_seconds
         self.sample_type = sample_type
         self.group = get_virsorter_groups(sample_type)
+        self.capsid_config = os.path.abspath(capsid_config) if capsid_config else None
+        self.hallmark_config = os.path.abspath(hallmark_config or capsid_config) if (hallmark_config or capsid_config) else None
         
         # Derived paths
         self.log_dir = os.path.join(self.output_dir, "Log")
@@ -464,24 +468,46 @@ class ViOTUclusterPipeline:
         # Setup environment for Shell modules
         env = self._setup_environment()
         
-        # Step 4: Viral Prediction
-        if not self._run_module(
-            "Viral Prediction",
-            os.path.join(self.script_dir, "viral_prediction_module.sh"),
-            env
-        ):
-            return 1
+        # Step 4-5: the four peer callers share genes and VS/VV HMM search.
+        # The shared stage includes selection, nonviral exclusion and CheckV.
+        if self.hallmark_config:
+            from .discovery import launch_discovery
+            if not self._run_python_step(
+                "Shared Viral Discovery through CheckV", launch_discovery, self.hallmark_config,
+                self.filtered_seqs_dir, self.output_dir, self.database, self.concentration_type,
+                self.threads, self.group, min_length=self.min_length, timeout=self.module_timeout_seconds,
+            ):
+                return 1
+        else:
+            if not self._run_module(
+                "Viral Prediction", os.path.join(self.script_dir, "viral_prediction_module.sh"), env
+            ):
+                return 1
+            if not self._run_module(
+                "Cross Validation", os.path.join(self.script_dir, "cross_validation_module.sh"),
+                env, f"--{self.concentration_type}"
+            ):
+                return 1
         
-        # Step 5: Cross Validation
-        if not self._run_module(
-            "Cross Validation",
-            os.path.join(self.script_dir, "cross_validation_module.sh"),
-            env,
-            f"--{self.concentration_type}"
-        ):
-            return 1
-        
-        # Step 6: Binning (or skip)
+        # The shared route can also continue independently from its CheckV
+        # output. CPU summary tasks and portable C now share one resource graph.
+        if self.hallmark_config:
+            from .downstream import launch_downstream
+            if not self._run_python_step(
+                "vOTUs, profiling and capsid characterization", launch_downstream,
+                self.hallmark_config, self.output_dir, self.database, self.raw_seq_dir,
+                threads=self.threads, max_cpu_jobs=max(1, min(2, self.tpm_tasks)),
+                disable_binning=self.disable_binning, reassemble=self.reassemble,
+                min_length=self.min_length, capsid_config=self.capsid_config,
+                timeout=self.module_timeout_seconds,
+                save_intermediate=self.save_sambamba_intermediate,
+            ):
+                return 1
+            logger.info("[✅] Discovery, vOTU profiling and configured capsid analysis completed")
+            logger.info(f"Results available in: {self.output_dir}/Summary")
+            return 0
+
+        # Legacy three-caller route retains its existing entry points.
         if self.disable_binning:
             logger.info("[ℹ️] Binning disabled, preparing unbinned contigs")
             if not self._prepare_unbinned_from_contigs():
@@ -509,6 +535,14 @@ class ViOTUclusterPipeline:
             env
         ):
             return 1
+
+        if self.capsid_config:
+            from .capsid import launch_capsid
+            if not self._run_python_step(
+                "ESMCapsid", launch_capsid, self.capsid_config,
+                self.output_dir, timeout=self.module_timeout_seconds,
+            ):
+                return 1
         
         # Calculate runtime
         total_runtime = int(time.time() - self.start_time)

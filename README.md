@@ -1,6 +1,23 @@
 # ViOTUcluster: A High-Speed, All-in-One Pipeline for Viromic Analysis from Metagenomic Data
 [![PyPI - Version](https://img.shields.io/pypi/v/ViOTUcluster)](https://pypi.org/project/ViOTUcluster/)
 
+**Development: shared four-tool discovery through CheckV.** geNomad,
+viralVerify, VirSorter2 and ESMCapsid-S use shared Pyrodigal-gv proteins;
+VirSorter2 and the project PyHMMER viralVerify variant also share one HMM
+search. Their passing sets are merged before nonviral exclusions and CheckV.
+`ViOTUcluster_Discover --hallmark-config hallmark.json` runs this upstream
+stage alone. `--capsid-config` also enables downstream ESM2 MLM + LoRA C
+characterization in the main pipeline. See [shared discovery](docs/shared-discovery.md)
+and [model setup](docs/capsid.md).
+The discovery route uses native Python execution, with no Snakemake
+requirement. Use `--stage prepare/cpu/screen/merge` to export shared proteins,
+run S on a separate GPU host, and import checked evidence before CheckV.
+
+`ViOTUcluster_Downstream` continues a completed discovery into vOTU construction,
+parallel final quality/taxonomy/TPM and portable ESM2 MLM+LoRA C characterization.
+Final proteins reuse upstream S evidence; C supports exact-sequence caching,
+resume and a separate GPU host. See [downstream stages and exchange](docs/downstream.md).
+
 ViOTUcluster is a high-speed, All-in-One solution that streamlines the entire viromics analysis workflow—from raw reads to the generation of viral operational taxonomic units (vOTUs) tables, which include abundance, taxonomy, and quality information, as well as assembled viral genomes, AMG prediction, and host prediction. ViOTUcluster supports the simultaneous processing of multiple samples, efficiently clustering viral sequences across datasets to generate vOTU-related files.
 
 ![alt text](ViOTUcluster.jpg)
