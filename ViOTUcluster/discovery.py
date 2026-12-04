@@ -1,4 +1,4 @@
-"""Shared viral discovery: native Python CPU/GPU branches through CheckV."""
+"""Three-tool viral discovery with shared genes and HMM search through CheckV."""
 import argparse
 import csv
 import hashlib
@@ -13,18 +13,18 @@ import time
 
 from Bio import SeqIO
 
+from .config import get_virsorter_groups
 from .CrossValid import select_contigs
 from .check_removal import filter_sequences
 from .shared_genes import prepare_genes, virsorter_view, predictor_namespace, read_gene_table
-from .shared_io import SequenceCache, file_digest, write_json as _json_write
+from .shared_io import SequenceCache, file_digest, identity, _inside, write_json as _json_write
 from .shared_hmm import database_sources, prepare_library, export_virsorter_hits
 from .shared_tools import run_viralverify
 from .discovery_executor import Commands, Task, execute
-from .screen_exchange import (export_screen_input, load_screen_input, launch_screen,
-                              import_screen_sample, export_screen_results, identity)
 
 
 FASTA_SUFFIXES = ('.fa', '.fasta', '.fna')
+DEFAULT_GROUPS = get_virsorter_groups('Mix')
 
 
 def _runtime_env(threads):
@@ -40,12 +40,12 @@ def _runtime_env(threads):
 
 
 def _cpu_config(path):
-    from .capsid import PATH_KEYS
+    path_keys = ('virsorter_db', 'genomad_db', 'checkv_db', 'viralverify_hmm', 'viralverify_table', 'shared_hmm_dir')
     if path is None:
         return {}
     path = Path(path).resolve()
     value = json.loads(path.read_text())
-    for key in PATH_KEYS:
+    for key in path_keys:
         if value.get(key):
             target = Path(value[key]).expanduser()
             value[key] = str(target if target.is_absolute() else path.parent / target)
@@ -192,7 +192,7 @@ def preflight(config, database, tools=('genomad', 'virsorter', 'checkv')):
     return config, paths, sources
 
 
-def prepare_stage(input_path, output, min_length=2500, threads=8, export=None):
+def prepare_stage(input_path, output, min_length=2500, threads=8):
     if threads < 1 or min_length < 0:
         raise ValueError('Invalid preparation limits')
     source, output = Path(input_path).resolve(), Path(output).resolve()
@@ -204,7 +204,7 @@ def prepare_stage(input_path, output, min_length=2500, threads=8, export=None):
         raise ValueError('Input samples have invalid or colliding basenames')
     filtered = output / 'FilteredSeqs'
     filtered.mkdir(parents=True, exist_ok=True)
-    preparation = {'status': 'running', 'schema': 'viotucluster-prepared-v1', 'min_length': min_length, 'samples': []}
+    preparation = {'status': 'running', 'schema': 'viotucluster-prepared-cpu-v1', 'min_length': min_length, 'samples': []}
     marker = output / 'Discovery/prepared.json'
     marker.parent.mkdir(exist_ok=True)
     _json_write(marker, preparation)
@@ -221,28 +221,34 @@ def prepare_stage(input_path, output, min_length=2500, threads=8, export=None):
             cache.commit()
             virsorter_view(bundle, bundle / 'virsorter')
             preparation['samples'].append({'sample': fasta.stem, 'fasta': str(target.relative_to(output)),
-                                           'input_sha256': file_digest(target), 'genes': result})
+                'input_sha256': file_digest(target), 'genes': result,
+                'files': {str((bundle / name).relative_to(output)): file_digest(bundle / name)
+                          for name in ('proteins.faa', 'genes.tsv', 'contigs.tsv', 'genes.gff')}})
     preparation['status'] = 'completed'
+    preparation['dataset_id'] = _dataset_id(preparation['samples'])
     _json_write(marker, preparation)
-    exchange = export_screen_input(output, export)
-    preparation['dataset_id'] = exchange['dataset_id']
-    _json_write(marker, preparation)
-    if export is not None and Path(export).resolve() != output / 'ScreenInput':
-        export_screen_input(output)
     return preparation
+
+
+def _dataset_id(samples):
+    return identity([{key: sample[key] for key in ('sample', 'fasta', 'input_sha256', 'files')} for sample in samples])
 
 
 def _prepared(output):
     output = Path(output)
     value = json.loads((output / 'Discovery/prepared.json').read_text())
-    if value.get('status') != 'completed':
-        raise ValueError('Run --stage prepare first')
-    exchange = load_screen_input(output / 'ScreenInput')
-    if value.get('dataset_id') != exchange['dataset_id']:
-        raise ValueError('Prepared proteins and exported S input differ')
-    for sample in value['samples']:
-        if file_digest(output / sample['fasta']) != sample['input_sha256']:
+    if value.get('status') != 'completed' or value.get('schema') != 'viotucluster-prepared-cpu-v1':
+        raise ValueError('Run --stage prepare first with this CPU release')
+    samples = value['samples']
+    names = [sample['sample'] for sample in samples]
+    if not names or len(set(names)) != len(names) or value.get('dataset_id') != _dataset_id(samples):
+        raise ValueError('Prepared sample identity was changed')
+    for sample in samples:
+        if file_digest(_inside(output, sample['fasta'])) != sample['input_sha256']:
             raise ValueError('Prepared input was changed: ' + sample['sample'])
+        for relative, digest in sample['files'].items():
+            if file_digest(_inside(output, relative)) != digest:
+                raise ValueError('Prepared gene input was changed: ' + relative)
     return value
 
 
@@ -347,15 +353,13 @@ def _write_cpu_receipt(output, prepared, mode, groups, records):
     return value
 
 
-def _merge_sample(output, sample, screen_results, config, paths, mode, cpus, commands, manifest=None):
+def _merge_sample(output, sample, config, paths, mode, cpus, commands):
     name = sample['sample']
-    imported = import_screen_sample(screen_results, output / 'ScreenInput', output, name, manifest=manifest)
     root, selected_root = output / 'Discovery' / name, output / 'SeprateFile' / name
     selected_root.mkdir(parents=True, exist_ok=True)
-    hallmark = selected_root / 'RoughViralPrediction/esmcapsid/contig_hallmarks.tsv'
     fasta = output / sample['fasta']
     selected = select_contigs(root / 'genomad', root / 'viralverify', root / 'virsorter2', name,
-                             selected_root, mode, hallmark, contig_ids={record.id for record in SeqIO.parse(fasta, 'fasta')})
+                             selected_root, mode, contig_ids={record.id for record in SeqIO.parse(fasta, 'fasta')})
     # Preserve the pre-CheckV input separately so reruns do not feed an already
     # post-filtered FASTA back into quality estimation.
     candidates = root / 'candidates.fasta'
@@ -370,48 +374,29 @@ def _merge_sample(output, sample, screen_results, config, paths, mode, cpus, com
                      'native': config['_native_signatures']['checkv']}
         _native_step('checkv', output / 'SharedGenes' / name, checkv, args, signature,
                      ['quality_summary.tsv'], cpus, commands=commands)
-        filter_sequences(checkv / 'quality_summary.tsv', str(final), hallmark)
+        filter_sequences(checkv / 'quality_summary.tsv', str(final))
     return {'sample': name, 'candidates_before_checkv': len(selected),
-            'retained_after_checkv': sum(1 for _ in SeqIO.parse(final, 'fasta')), 's_model_identity': imported['model_identity'],
+            'retained_after_checkv': sum(1 for _ in SeqIO.parse(final, 'fasta')),
             'final_sha256': file_digest(final)}
 
 
 def _run_cpu_stage(output, database, config_path=None, mode='non-concentration', threads=8,
-                  groups='dsDNAphage,ssDNA', max_cpu_jobs=2, with_screen=False):
+                   groups=DEFAULT_GROUPS, max_cpu_jobs=2, include_checkv=True):
     if mode not in ('concentration', 'non-concentration'):
         raise ValueError('Invalid sample mode')
-    if with_screen:
-        if config_path is None:
-            raise ValueError('The all stage requires --hallmark-config')
-        from .capsid import load_config
-        load_config(config_path, require_c=False)
     output = Path(output).resolve()
     prepared = _prepared(output)
-    tools = ('genomad', 'virsorter', 'checkv') if with_screen else ('genomad', 'virsorter')
+    tools = ('genomad', 'virsorter', 'checkv') if include_checkv else ('genomad', 'virsorter')
     config, paths, sources = preflight(config_path, database, tools)
     library = prepare_library(sources, paths['library'])
     commands = Commands()
     tasks = _cpu_tasks(output, prepared, config, paths, library, mode, groups, threads, commands)
-    manifest = load_screen_input(output / 'ScreenInput')
-    if with_screen:
-        # Only these small owned readiness receipts are removed; scores and the
-        # persistent inference cache remain reusable. This prevents stale S
-        # readiness after a threshold/model change in a new all-stage run.
-        for sample in prepared['samples']:
-            marker = output / 'ScreenResults' / (sample['sample'] + '.json')
-            if marker.is_file():
-                if json.loads(marker.read_text()).get('schema') != 'viotucluster-screen-result-v1':
-                    raise ValueError('Unrecognized S readiness receipt: ' + str(marker))
-                marker.unlink()
-        screen_task = Task('esmcapsid-s', lambda cpus: launch_screen(config_path, output / 'ScreenInput', output,
-                            cpus, commands.run), cpus=1, kind='gpu')
-        tasks.insert(0, screen_task)
+    if include_checkv:
         for sample in prepared['samples']:
             name = sample['sample']
             tasks.append(Task(name + ':checkv',
-                lambda cpus, sample=sample: _merge_sample(output, sample, output, config, paths, mode, cpus, commands, manifest),
-                tuple(name + ':' + tool for tool in ('genomad', 'viralverify', 'virsorter2')), threads,
-                ready=lambda name=name: (output / 'ScreenResults' / (name + '.json')).is_file()))
+                lambda cpus, sample=sample: _merge_sample(output, sample, config, paths, mode, cpus, commands),
+                tuple(name + ':' + tool for tool in ('genomad', 'viralverify', 'virsorter2')), threads))
     started = time.monotonic()
     progress_file = output / 'Discovery/tasks.json'
     last_progress = [None]
@@ -422,12 +407,10 @@ def _run_cpu_stage(output, database, config_path=None, mode='non-concentration',
             last_progress[0] = serialized
     results, records = execute(tasks, threads, max_cpu_jobs, commands, progress)
     cpu = _write_cpu_receipt(output, prepared, mode, groups, records)
-    if not with_screen:
+    if not include_checkv:
         return cpu
     samples = [results[sample['sample'] + ':checkv'] for sample in prepared['samples']]
-    if len({sample['s_model_identity'] for sample in samples}) != 1:
-        raise ValueError('Samples were screened with different S models/settings')
-    result = {'status': 'completed', 'scope': 'contigs through CheckV; no downstream analysis',
+    result = {'status': 'completed', 'scope': 'three-tool contig discovery through CheckV',
               'mode': mode, 'threads': threads, 'dataset_id': prepared['dataset_id'],
               'samples': samples, 'hmm_library': library, 'tasks': records,
               'elapsed_seconds': round(time.monotonic() - started, 3)}
@@ -435,152 +418,120 @@ def _run_cpu_stage(output, database, config_path=None, mode='non-concentration',
     return result
 
 
-def _merge_stage(output, screen_results, database, config_path=None, mode=None, threads=8, max_cpu_jobs=2):
+def _merge_stage(output, database, config_path=None, mode=None, threads=8, max_cpu_jobs=2):
     output = Path(output).resolve()
     prepared = _prepared(output)
     cpu = json.loads((output / 'Discovery/cpu.json').read_text())
-    if cpu.get('status') != 'completed' or cpu.get('dataset_id') != prepared['dataset_id']:
-        raise ValueError('Complete the CPU branch for this protein input before merging')
+    names = {sample['sample'] for sample in prepared['samples']}
+    if (cpu.get('status') != 'completed' or cpu.get('dataset_id') != prepared['dataset_id']
+            or {sample['sample'] for sample in cpu['samples']} != names):
+        raise ValueError('Complete the CPU callers for this exact prepared input before merging')
     mode = mode or cpu['mode']
     if mode != cpu['mode']:
         raise ValueError('Merge mode differs from the CPU classification mode')
     for sample in cpu['samples']:
         for relative, digest in sample['outputs'].items():
-            if file_digest(output / relative) != digest:
+            if file_digest(_inside(output, relative)) != digest:
                 raise ValueError('CPU evidence changed after completion: ' + relative)
     config, paths, _ = preflight(config_path, database, ('checkv',))
-    manifest = load_screen_input(output / 'ScreenInput')
-    screen_summary = json.loads((Path(screen_results) / 'screen-results.json').read_text())
-    if (screen_summary.get('schema') != 'viotucluster-screen-results-v1'
-            or screen_summary.get('status') != 'completed'
-            or screen_summary.get('dataset_id') != prepared['dataset_id']
-            or set(screen_summary.get('samples', [])) != {sample['sample'] for sample in prepared['samples']}):
-        raise ValueError('S has not completed this exact set of samples')
-    # Validate every S sample before starting any CheckV or publishing a new
-    # selection. Failed/partial/wrong-input exports cannot look like negatives.
-    model = screen_summary.get('model_identity')
-    for sample in prepared['samples']:
-        receipt = import_screen_sample(screen_results, output / 'ScreenInput', output, sample['sample'], model, manifest)
-        model = receipt['model_identity']
     commands = Commands()
-    tasks = [Task(sample['sample'], lambda cpus, sample=sample: _merge_sample(output, sample, screen_results,
-                  config, paths, mode, cpus, commands, manifest), cpus=threads) for sample in prepared['samples']]
+    tasks = [Task(sample['sample'], lambda cpus, sample=sample: _merge_sample(output, sample,
+                  config, paths, mode, cpus, commands), cpus=threads) for sample in prepared['samples']]
     started = time.monotonic()
     results, records = execute(tasks, threads, max_cpu_jobs, commands)
     value = {'status': 'completed', 'mode': mode, 'threads': threads, 'dataset_id': prepared['dataset_id'],
-             'scope': 'contigs through CheckV; no downstream analysis', 'samples': [results[sample['sample']] for sample in prepared['samples']],
+             'scope': 'three-tool contig discovery through CheckV',
+             'samples': [results[sample['sample']] for sample in prepared['samples']],
              'tasks': records, 'elapsed_seconds': round(time.monotonic() - started, 3)}
     _json_write(output / 'Discovery/run.json', value)
     return value
 
 
 def run_cpu_stage(output, database, config_path=None, mode='non-concentration', threads=8,
-                  groups='dsDNAphage,ssDNA', max_cpu_jobs=2, with_screen=False):
-    marker = Path(output) / 'Discovery' / ('run.json' if with_screen else 'cpu.json')
+                  groups=DEFAULT_GROUPS, max_cpu_jobs=2, include_checkv=True):
+    marker = Path(output) / 'Discovery' / ('run.json' if include_checkv else 'cpu.json')
     marker.parent.mkdir(parents=True, exist_ok=True)
-    _json_write(marker, {'status': 'running', 'stage': 'all' if with_screen else 'cpu'})
+    stage = 'all' if include_checkv else 'cpu'
+    _json_write(marker, {'status': 'running', 'stage': stage})
     try:
-        return _run_cpu_stage(output, database, config_path, mode, threads, groups, max_cpu_jobs, with_screen)
+        return _run_cpu_stage(output, database, config_path, mode, threads, groups, max_cpu_jobs, include_checkv)
     except BaseException as exc:
-        _json_write(marker, {'status': 'failed', 'error': str(exc), 'stage': 'all' if with_screen else 'cpu'})
+        _json_write(marker, {'status': 'failed', 'error': str(exc), 'stage': stage})
         raise
 
 
-def merge_stage(output, screen_results, database, config_path=None, mode=None, threads=8, max_cpu_jobs=2):
+def merge_stage(output, database, config_path=None, mode=None, threads=8, max_cpu_jobs=2):
     marker = Path(output) / 'Discovery/run.json'
     marker.parent.mkdir(parents=True, exist_ok=True)
     _json_write(marker, {'status': 'running', 'stage': 'merge'})
     try:
-        return _merge_stage(output, screen_results, database, config_path, mode, threads, max_cpu_jobs)
+        return _merge_stage(output, database, config_path, mode, threads, max_cpu_jobs)
     except BaseException as exc:
         _json_write(marker, {'status': 'failed', 'stage': 'merge', 'error': str(exc)})
         raise
 
 
-def run_discovery(input_dir, output_dir, database, config_path, mode='non-concentration', threads=8,
-                  groups='dsDNAphage,ssDNA', min_length=2500, max_cpu_jobs=2):
+def run_discovery(input_dir, output_dir, database, config_path=None, mode='non-concentration', threads=8,
+                  groups=DEFAULT_GROUPS, min_length=2500, max_cpu_jobs=2):
     prepare_stage(input_dir, output_dir, min_length, threads)
-    return run_cpu_stage(output_dir, database, config_path, mode, threads, groups, max_cpu_jobs, with_screen=True)
+    return run_cpu_stage(output_dir, database, config_path, mode, threads, groups, max_cpu_jobs)
 
 
 def launch_discovery(config_path, input_dir, output_dir, database, mode, threads, groups,
-                     min_length=2500, timeout=None):
-    command = [sys.executable, '-m', 'ViOTUcluster.discovery', '--hallmark-config', str(config_path),
+                     min_length=2500, timeout=None, max_cpu_jobs=2):
+    command = [sys.executable, '-m', 'ViOTUcluster.discovery',
                '--input', str(input_dir), '--output', str(output_dir), '--database', str(database),
-               '--mode', mode, '--threads', str(threads), '--groups', groups, '--min-length', str(min_length)]
-    import subprocess
-    log = Path(output_dir) / 'Log/Shared_Discovery.log'
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open('w') as handle:
-        subprocess.run(command, stdout=handle, stderr=subprocess.STDOUT, check=True, env=_runtime_env(threads), timeout=timeout)
+               '--mode', mode, '--threads', str(threads), '--groups', groups, '--min-length', str(min_length),
+               '--max-cpu-jobs', str(max_cpu_jobs)]
+    if config_path:
+        command += ['--config', str(Path(config_path).resolve())]
+    # Both launchers own their process trees and use the same timeout handling.
+    from .discovery_executor import run_logged
+    return run_logged(command, Path(output_dir) / 'Log/Shared_Discovery.log', _runtime_env(threads), timeout)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--stage', choices=('all', 'prepare', 'cpu', 'screen', 'merge'), default='all')
+    parser.add_argument('--stage', choices=('all', 'prepare', 'cpu', 'merge'), default='all')
     parser.add_argument('--input', '-i')
     parser.add_argument('--output', '-o')
     parser.add_argument('--database', '-d')
-    parser.add_argument('--hallmark-config', '--config', dest='config')
-    parser.add_argument('--screen-input', help='Protein-only input package on the GPU host')
-    parser.add_argument('--screen-results', help='Returned S results directory for the merge stage')
-    parser.add_argument('--export-screen', help='Publish a portable protein package in this directory')
-    parser.add_argument('--export-results', help='Export S evidence without the GPU score cache (screen stage)')
+    parser.add_argument('--config', help='Optional CPU tools/database JSON configuration')
     parser.add_argument('--mode', choices=('concentration', 'non-concentration'))
     parser.add_argument('--threads', '-t', type=int, default=8)
     parser.add_argument('--max-cpu-jobs', type=int, default=2)
-    parser.add_argument('--groups', default='dsDNAphage,ssDNA')
+    parser.add_argument('--groups', default=DEFAULT_GROUPS)
     parser.add_argument('--min-length', type=int, default=2500)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args(argv)
-    if args.threads < 1 or args.max_cpu_jobs < 1:
-        parser.error('threads and max-cpu-jobs must be positive')
-    if args.check:
-        if args.stage == 'screen':
-            from .capsid import load_config
-            if not args.config:
-                parser.error('screen requires --hallmark-config')
-            load_config(args.config, require_c=False)
-            value = {'status': 'ready', 'stage': 'screen'}
-        elif args.stage == 'prepare':
-            value = {'status': 'ready', 'stage': 'prepare', 'predictor': predictor_namespace()}
+    if args.threads < 1 or args.max_cpu_jobs < 1 or args.min_length < 0:
+        parser.error('threads/max-cpu-jobs must be positive and min-length must be nonnegative')
+    try:
+        if args.check:
+            if args.stage == 'prepare':
+                value = {'status': 'ready', 'stage': 'prepare', 'predictor': predictor_namespace()}
+            else:
+                tools = ('checkv',) if args.stage == 'merge' else ('genomad', 'virsorter') if args.stage == 'cpu' else ('genomad', 'virsorter', 'checkv')
+                _, paths, _ = preflight(args.config, args.database, tools)
+                value = {'status': 'ready', 'paths': {key: str(path) for key, path in paths.items()}}
         else:
-            tools = ('checkv',) if args.stage == 'merge' else ('genomad', 'virsorter') if args.stage == 'cpu' else ('genomad', 'virsorter', 'checkv')
-            _, paths, _ = preflight(args.config, args.database, tools)
-            if args.stage == 'all':
-                if not args.config:
-                    parser.error('all requires --hallmark-config')
-                from .capsid import load_config
-                load_config(args.config, require_c=False)
-            value = {'status': 'ready', 'paths': {key: str(path) for key, path in paths.items()}}
-    else:
-        if not args.output:
-            parser.error('--output is required')
-        if args.stage == 'all':
-            if not args.config:
-                parser.error('all requires --hallmark-config')
-            from .capsid import load_config
-            load_config(args.config, require_c=False)
-        if args.stage in ('all', 'prepare'):
-            if not args.input:
-                parser.error('all/prepare requires --input')
-            value = prepare_stage(args.input, args.output, args.min_length, args.threads, args.export_screen)
-        if args.stage in ('all', 'cpu'):
-            value = run_cpu_stage(args.output, args.database, args.config, args.mode or 'non-concentration',
-                                  args.threads, args.groups, args.max_cpu_jobs, args.stage == 'all')
-        elif args.stage == 'screen':
-            if not args.config or not args.screen_input:
-                parser.error('screen requires --screen-input and --hallmark-config')
-            value = launch_screen(args.config, args.screen_input, args.output, args.threads)
-            if args.export_results:
-                export_screen_results(args.output, args.export_results)
-        elif args.stage == 'merge':
-            if not args.screen_results:
-                parser.error('merge requires --screen-results')
-            value = merge_stage(args.output, args.screen_results, args.database, args.config, args.mode,
-                                 args.threads, args.max_cpu_jobs)
-    print(json.dumps(value, indent=2))
+            if not args.output:
+                parser.error('--output is required')
+            if args.stage in ('all', 'prepare'):
+                if not args.input:
+                    parser.error('all/prepare requires --input')
+                value = prepare_stage(args.input, args.output, args.min_length, args.threads)
+            if args.stage in ('all', 'cpu'):
+                value = run_cpu_stage(args.output, args.database, args.config, args.mode or 'non-concentration',
+                                      args.threads, args.groups, args.max_cpu_jobs, args.stage == 'all')
+            elif args.stage == 'merge':
+                value = merge_stage(args.output, args.database, args.config, args.mode, args.threads, args.max_cpu_jobs)
+        print(json.dumps(value, indent=2))
+        return 0
+    except Exception as exc:
+        print('ViOTUcluster discovery failed: ' + str(exc), file=sys.stderr)
+        return 1
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

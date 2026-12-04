@@ -7,14 +7,11 @@ from Bio import SeqIO
 
 from .shared_genes import predictor_namespace, read_gene_table
 from .shared_io import file_digest
-from .screen_exchange import load_screen_input
 
 
 def seed_shared_predictions(root, prepared, cache):
     root = Path(root)
     namespace = predictor_namespace()
-    manifest = load_screen_input(root / "ScreenInput")
-    bound = {row["sample"]: row for row in manifest["samples"]}
     seeded = 0
     for sample in prepared["samples"]:
         bundle = root / "SharedGenes" / sample["sample"]
@@ -23,9 +20,9 @@ def seed_shared_predictions(root, prepared, cache):
         if (receipt.get("status") != "completed" or signature.get("coordinate_policy") != "original-contig-partial-ends-v1"
                 or any(signature.get(key) != namespace[key] for key in ("pyrodigal_gv", "pyrodigal", "meta", "mask"))):
             continue
-        for name in ("proteins.faa", "genes.tsv"):
-            if file_digest(bundle / name) != bound[sample["sample"]]["files"][name]["sha256"]:
-                raise ValueError("Public gene source changed after S input was frozen")
+        for name in ("proteins.faa", "genes.tsv", "genes.gff", "contigs.tsv"):
+            if file_digest(bundle / name) != sample["files"][str((bundle / name).relative_to(root))]:
+                raise ValueError("Shared gene source changed after preparation")
         proteins = {record.id: str(record.seq) for record in SeqIO.parse(bundle / "proteins.faa", "fasta")}
         scores = {}
         for line in (bundle / "genes.gff").read_text().splitlines():

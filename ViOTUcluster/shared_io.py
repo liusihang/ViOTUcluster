@@ -9,6 +9,18 @@ import sqlite3
 import tempfile
 
 
+def identity(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _inside(root, relative):
+    root = Path(root).resolve()
+    path = (root / relative).resolve()
+    if root not in path.parents:
+        raise ValueError("Checkpoint path is outside its directory: " + str(relative))
+    return path
+
+
 def file_digest(path):
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:

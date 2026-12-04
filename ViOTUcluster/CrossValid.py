@@ -5,7 +5,6 @@ import sys
 import argparse
 import re
 
-from .hallmark import read_hallmark_counts
 
 def find_file(directory, filename):
     """Find a file in the given directory and its subdirectories."""
@@ -89,7 +88,7 @@ def find_common_elements(*args):
     return pd.Series(list(common_elements))
 
 def select_contigs(genomad, viralverify, virsorter, input_file, output, concentration_type,
-                   capsid_hallmarks=None, contig_ids=None):
+                   contig_ids=None):
     plasmids = read_plasmid_data(genomad, input_file)
     nonviral = read_and_filter_viralverify_nonviral(viralverify, input_file)
     gn = set(read_and_filter_genomad(genomad, input_file, concentration_type))
@@ -107,40 +106,32 @@ def select_contigs(genomad, viralverify, virsorter, input_file, output, concentr
         gn, vv, vs, plasmids, nonviral = [set(map(original, items)) for items in (gn, vv, vs, plasmids, nonviral)]
     # All discovery tools contribute equally; sample modes change thresholds
     # and exclusions, not whether a caller participates in the union.
-    baseline_raw = gn | vv | vs
+    positive = gn | vv | vs
     excluded = plasmids if concentration_type == "concentration" else plasmids | nonviral
-    baseline = baseline_raw - excluded
-    counts = read_hallmark_counts(capsid_hallmarks)
-    if contig_ids is not None and set(counts) - known:
-        raise ValueError("Capsid evidence contains contigs outside the current input")
-    capsid_positive = {name for name, count in counts.items() if count > 0}
-    selected = (baseline_raw | capsid_positive) - excluded
+    selected = positive - excluded
     pd.DataFrame({"Sequence Id": sorted(selected)}).to_csv(
         os.path.join(output, f"{input_file}_viral_predictionsList.csv"), index=False)
-    if capsid_hallmarks is not None:
-        evidence = []
-        for name in sorted(gn | vv | vs | set(counts) | excluded):
-            reason = ("excluded_plasmid" if name in plasmids else "excluded_nonviral") if name in excluded else (
-                "baseline" if name in baseline else "added_capsid_hallmark" if name in selected else "not_selected")
-            evidence.append({"contig_id": name, "genomad_pass": int(name in gn),
-                "viralverify_pass": int(name in vv), "virsorter2_pass": int(name in vs),
-                "esmcapsid_hallmark": int(name in capsid_positive), "capsid_count": counts.get(name, 0),
-                "baseline_selected": int(name in baseline), "selected": int(name in selected), "decision": reason})
-        pd.DataFrame(evidence, columns=["contig_id", "genomad_pass", "viralverify_pass", "virsorter2_pass",
-            "esmcapsid_hallmark", "capsid_count", "baseline_selected", "selected", "decision"]).to_csv(
-                os.path.join(output, f"{input_file}_viral_evidence.tsv"), sep="\t", index=False)
+    evidence = []
+    for name in sorted(known if contig_ids is not None else positive | excluded):
+        reason = ("excluded_plasmid" if name in plasmids else "excluded_nonviral") if name in excluded else (
+            "selected" if name in selected else "not_selected")
+        evidence.append({"contig_id": name, "genomad_pass": int(name in gn),
+            "viralverify_pass": int(name in vv), "virsorter2_pass": int(name in vs),
+            "selected": int(name in selected), "decision": reason})
+    pd.DataFrame(evidence, columns=["contig_id", "genomad_pass", "viralverify_pass", "virsorter2_pass",
+        "selected", "decision"]).to_csv(
+            os.path.join(output, f"{input_file}_viral_evidence.tsv"), sep="\t", index=False)
     return selected
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Combine viral callers and optional ESMCapsid-S hallmarks")
+    parser = argparse.ArgumentParser(description="Merge three viral callers, then apply nonviral exclusions")
     for name in ("genomad", "viralverify", "virsorter", "input_file", "output"):
         parser.add_argument(name)
     parser.add_argument("concentration_type", choices=["concentration", "non-concentration"])
-    parser.add_argument("--capsid-hallmarks")
     args = parser.parse_args(argv)
     select_contigs(args.genomad, args.viralverify, args.virsorter, args.input_file,
-                   args.output, args.concentration_type, args.capsid_hallmarks)
+                   args.output, args.concentration_type)
     return 0
 
 

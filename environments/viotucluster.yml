@@ -31,6 +31,7 @@ dependencies:
   - genomad=1.8.0
   - checkv=1.0.3
   - drep=3.5.0
+  - libopenblas
   - checkm-genome=1.2.2
   - bwa
   - sambamba

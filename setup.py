@@ -17,7 +17,7 @@ def read_long_description():
 
 setup(
     name="viotucluster",
-    version="0.7.4",
+    version="0.8.0",
     packages=find_packages(),
     include_package_data=True,
     exclude_package_data={
@@ -33,8 +33,6 @@ setup(
         'console_scripts': [
             'ViOTUcluster=ViOTUcluster.viotucluster_cli:main',
             'ViOTUcluster_AllinOne=ViOTUcluster.viotucluster_allinone_cli:main',
-            'ViOTUcluster_Capsid=ViOTUcluster.capsid_cli:main',
-            'ViOTUcluster_Hallmark=ViOTUcluster.hallmark:main',
             'ViOTUcluster_Discover=ViOTUcluster.discovery:main',
             'ViOTUcluster_Downstream=ViOTUcluster.downstream:main',
         ],
@@ -46,14 +44,10 @@ setup(
         "biopython>=1.79",
         "pandas>=1.3.0",
         "packaging",
+        "pyhmmer==0.10.14",
+        "pyrodigal-gv==0.3.2",
+        "pyrodigal==3.6.3",
     ],
-    extras_require={
-        "discovery": ["pyhmmer==0.10.14", "pyrodigal-gv==0.3.2", "pyrodigal==3.6.3"],
-        "capsid": [
-            "esmcapsid-inference @ git+https://github.com/liusihang/ESMCapsid.git@e0faccffb052cfa9edc98d12dcacd5c5144ff4fb#subdirectory=Inference",
-            "peft>=0.14,<0.18",
-        ],
-    },
     author="Sihang Liu",
     author_email="liusihang@tongji.edu.cn",
     description="ViOTUcluster: A high-speed, all-in-one solution for viromic analysis",

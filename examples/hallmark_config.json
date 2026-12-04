@@ -1,8 +1,0 @@
-{
-  "python": "/path/to/capsid-env/bin/python",
-  "s_model": "/path/to/ESMCapsid-S",
-  "device": "auto",
-  "batch_size": 4,
-  "screen_max_tokens": 1022,
-  "prodigal": "prodigal"
-}

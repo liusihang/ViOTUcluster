@@ -23,17 +23,19 @@ def test_independent_cpu_tasks_run_together_within_the_requested_thread_budget()
     assert peak[0] == 8 and all(row["status"] == "completed" for row in records)
 
 
-def test_a_sample_can_reach_checkv_before_the_gpu_finishes_other_samples():
-    ready, merged = threading.Event(), threading.Event()
-    def gpu(cpus):
-        ready.set()
-        assert merged.wait(5), "CheckV was blocked on the whole S run"
+def test_checkv_starts_after_its_sample_callers_while_other_samples_run():
+    started, merged = threading.Event(), threading.Event()
+    def other(cpus):
+        started.set()
+        assert merged.wait(5), "CheckV waited for another sample"
+    def first(cpus):
+        assert started.wait(5)
     def checkv(cpus):
         merged.set()
-    tasks = [Task("S", gpu, kind="gpu"), Task("CPU", lambda cpus: None),
-             Task("CheckV", checkv, ("CPU",), ready=ready.is_set)]
+    tasks = [Task("other", other), Task("first", first),
+             Task("CheckV", checkv, ("first",))]
     results, _ = execute(tasks, 3)
-    assert set(results) == {"S", "CPU", "CheckV"}
+    assert set(results) == {"other", "first", "CheckV"}
 
 
 def test_a_failed_branch_cancels_siblings_and_never_executes_fusion():

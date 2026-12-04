@@ -1,4 +1,4 @@
-"""Content-bound checkpoints for the downstream stages and portable C input."""
+"""Content-bound checkpoints for the downstream stages and final catalog inputs."""
 import csv
 import json
 import os
@@ -8,7 +8,7 @@ import sys
 import time
 
 from .shared_io import file_digest, write_json
-from .screen_exchange import identity, _inside
+from .shared_io import identity, _inside
 
 
 def table(path):

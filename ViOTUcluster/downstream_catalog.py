@@ -15,7 +15,7 @@ from .discovery import _prepared
 from .discovery_executor import Commands, Task, execute
 from .shared_genes import prepare_genes, predictor_namespace
 from .shared_io import SequenceCache, file_digest, link_input, write_json
-from .screen_exchange import identity
+from .shared_io import identity
 from .downstream_state import table, write_table, checkpoint, cpu_env, binary_stamp
 
 
@@ -24,7 +24,7 @@ def discovery_sources(root):
     prepared = _prepared(root)
     completed = json.loads((root / "Discovery/run.json").read_text())
     if completed.get("status") != "completed" or completed.get("dataset_id") != prepared["dataset_id"]:
-        raise ValueError("Complete the four-way merge and CheckV before starting downstream")
+        raise ValueError("Complete the three-tool merge and CheckV before starting downstream")
     counts = {row["sample"]: row for row in completed["samples"]}
     if set(counts) != {row["sample"] for row in prepared["samples"]}:
         raise ValueError("Discovery completion omits a prepared sample")

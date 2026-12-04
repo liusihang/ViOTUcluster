@@ -6,7 +6,7 @@ import unittest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RELEASE_VERSION = "0.7.4"
+RELEASE_VERSION = "0.8.0"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "publish-to-pypi.yml"
 
 
@@ -79,11 +79,11 @@ class TestReleaseVersionContract(unittest.TestCase):
     def test_readme_recommends_tested_source_install_for_current_version(self):
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
 
-        self.assertIn("Version 0.7.4", readme)
-        self.assertIn("YAML-Based Source Installation (Recommended for 0.7.4)", readme)
+        self.assertIn("Version 0.8.0", readme)
+        self.assertIn("YAML-Based Source Installation (Recommended for 0.8.0)", readme)
         self.assertIn("setup_ViOTUcluster_yaml.sh --cpu --prefix", readme)
         self.assertIn("--checkm-data-dir", readme)
-        self.assertIn("not yet the 0.7.4 install path", readme)
+        self.assertIn("not yet the 0.8.0 install path", readme)
 
 
 class TestTrustedPublisherWorkflowContract(unittest.TestCase):

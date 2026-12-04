@@ -3,119 +3,9 @@ import json
 from pathlib import Path
 import shutil
 
-import numpy as np
 import pytest
 
 from ViOTUcluster.shared_io import file_digest, write_json
-from ViOTUcluster.screen_exchange import identity
-from ViOTUcluster.downstream_state import bind_files, write_table
-from ViOTUcluster.capsid_exchange import (INPUT_FILES, SCORE_FIELDS, load_capsid_input, run_capsid_input,
-                                        export_capsid_results, import_capsid_results)
-
-
-def c_input(root, empty=False):
-    root.mkdir()
-    proteins = [("vOTU1_1", "vOTU1", "MAG"), ("vOTU2_1", "vOTU2", "MAG"), ("vOTU2_2", "vOTU2", "AAA")] if not empty else []
-    (root / "proteins.faa").write_text("".join(">{}\n{}\n".format(name, seq) for name, _, seq in proteins))
-    genes, scores = [], []
-    for index, (name, votu, sequence) in enumerate(proteins, 1):
-        genes.append(dict(protein_id=name, contig_id=votu, gene_index=index, start=1, end=9, strand=1, partial="00"))
-        scores.append(dict(protein_id=name, contig_id=votu, gene_start=1, gene_end=9, gene_strand=1, partial="00", aa_length=3,
-                           input_status="valid", normal_score=.999 if sequence.startswith("M") else .1,
-                           hardneg_score=.998 if sequence.startswith("M") else .2, capsid_pred=int(sequence.startswith("M")), processed_aa=3, truncated=0))
-    write_table(root / "genes.tsv", genes, ["protein_id", "contig_id", "gene_index", "start", "end", "strand", "partial"])
-    write_table(root / "contigs.tsv", [{"contig_id": name, "length_bp": 20} for name in ("vOTU1", "vOTU2")], ["contig_id", "length_bp"])
-    write_table(root / "prior_scores.tsv", scores, SCORE_FIELDS)
-    refresh_input(root, len(proteins))
-    return root
-
-
-def refresh_input(root, count=None):
-    old = json.loads((root / "capsid-input.json").read_text()) if (root / "capsid-input.json").exists() else {}
-    count = old.get("protein_count", 0) if count is None else count
-    value = {"schema": "viotucluster-capsid-input-v1", "catalog_id": "catalog-control", "s_model_identity": "frozen-s",
-             "protein_count": count, "scored_proteins": count, "missing_score_proteins": 0,
-             "files": bind_files(root, INPUT_FILES)}
-    value["input_id"] = identity(value)
-    write_json(root / "capsid-input.json", value)
-
-
-def test_portable_c_reuses_all_s_and_exact_c_sequences_then_replays_without_models(tmp_path):
-    pytest.importorskip("esmcapsid")
-    from test_capsid import config_fixture, Encoder
-    assets = tmp_path / "assets"
-    assets.mkdir()
-    config = config_fixture(assets)
-    value = json.loads(config.read_text())
-    del value["s_model"]
-    config.write_text(json.dumps(value))
-    inputs = c_input(tmp_path / "input")
-    moved = tmp_path / "moved"
-    shutil.copytree(inputs, moved)
-    shutil.rmtree(inputs)
-    calls = []
-    class CountingEncoder(Encoder):
-        def encode(self, records):
-            calls.extend(record.sequence for record in records)
-            return super().encode(records)
-    output = tmp_path / "gpu"
-    first = run_capsid_input(config, moved, output, encoder_factory=CountingEncoder)
-    assert calls == ["MAG"]
-    assert first["new_c_proteins_inferred"] == 1
-    assert first["new_s_proteins_inferred"] == 0 and first["upstream_s_proteins_reused"] == 3
-    assert first["candidate_count"] == 2
-    class ForbiddenEncoder:
-        def __init__(self, config):
-            raise AssertionError("Cached replay must not load C")
-    replay = run_capsid_input(config, moved, output, encoder_factory=ForbiddenEncoder)
-    assert replay["new_c_proteins_inferred"] == 0
-    exported = tmp_path / "return"
-    export_capsid_results(output, exported)
-    assert not (exported / "Cache").exists()
-    assert len(list(exported.iterdir())) == 10
-    destination = tmp_path / "final"
-    import_capsid_results(moved, exported, destination)
-    assert np.load(destination / "c_embeddings.npy").shape == (2, 1280)
-
-
-def test_c_input_rejects_changed_files_and_coordinates_even_after_rebinding(tmp_path):
-    inputs = c_input(tmp_path / "input")
-    path = inputs / "prior_scores.tsv"
-    path.write_text(path.read_text().replace("vOTU1\t1\t9", "vOTU1\t2\t9"))
-    with pytest.raises(ValueError, match="Changed or missing"):
-        load_capsid_input(inputs)
-    refresh_input(inputs)
-    with pytest.raises(ValueError, match="mapping differs"):
-        load_capsid_input(inputs)
-
-
-def test_return_from_another_catalog_is_rejected_before_installing_outputs(tmp_path):
-    inputs = c_input(tmp_path / "input")
-    result = tmp_path / "result"
-    result.mkdir()
-    write_json(result / "capsid-results.json", {"schema": "viotucluster-capsid-results-v1", "status": "completed", "input_id": "wrong"})
-    with pytest.raises(ValueError, match="different final"):
-        import_capsid_results(inputs, result, tmp_path / "final")
-    assert not (tmp_path / "final").exists()
-
-
-def test_zero_orfs_keeps_every_votu_without_loading_s_or_c(tmp_path):
-    pytest.importorskip("esmcapsid")
-    from test_capsid import config_fixture
-    assets = tmp_path / "assets"
-    assets.mkdir()
-    config = config_fixture(assets)
-    value = json.loads(config.read_text())
-    del value["s_model"]
-    config.write_text(json.dumps(value))
-    inputs = c_input(tmp_path / "input", empty=True)
-    class ForbiddenEncoder:
-        def __init__(self, config):
-            raise AssertionError("No positive proteins")
-    result = run_capsid_input(config, inputs, tmp_path / "gpu", encoder_factory=ForbiddenEncoder)
-    assert result["candidate_count"] == 0
-    import_capsid_results(inputs, tmp_path / "gpu", tmp_path / "final")
-    assert len(list(csv.DictReader((tmp_path / "final/votu_capsid_summary.tsv").open(), delimiter="\t"))) == 2
 
 
 def test_read_matching_rejects_ambiguous_mates(tmp_path):
@@ -124,47 +14,6 @@ def test_read_matching_rejects_ambiguous_mates(tmp_path):
         (tmp_path / name).write_text("")
     with pytest.raises(ValueError, match="exactly one R1"):
         find_reads(tmp_path, "sample")
-
-
-def test_capsid_stage_does_not_import_cpu_tools(tmp_path, monkeypatch):
-    from ViOTUcluster import downstream
-    import ViOTUcluster.capsid_exchange as module
-    monkeypatch.setattr(module, "run_capsid_input", lambda *a, **k: {"status": "completed"})
-    assert downstream.main(["--stage", "capsid", "--capsid-input", str(tmp_path), "--capsid-config", str(tmp_path / "gpu.json"), "--output", str(tmp_path / "gpu")]) == 0
-
-
-def test_partial_s_evidence_only_infers_missing_protein_when_model_identity_matches(tmp_path):
-    pytest.importorskip("esmcapsid")
-    import hashlib
-    from test_capsid import config_fixture, Screen, Encoder
-    from ViOTUcluster.capsid import load_config
-    from ViOTUcluster.hallmark import _shared_screen_signature
-    assets = tmp_path / "assets"
-    assets.mkdir()
-    config = config_fixture(assets)
-    inputs = c_input(tmp_path / "input")
-    spec = load_config(config)
-    _, namespace = _shared_screen_signature(spec, [], None, input_identity=[])
-    release = json.loads((assets / "s/heads/two_stage_layer16_hardneg/two_stage_config.json").read_text())
-    model_id = hashlib.sha256(json.dumps({"score": namespace, "release": release}, sort_keys=True).encode()).hexdigest()
-    rows = list(csv.DictReader((inputs / "prior_scores.tsv").open(), delimiter="\t"))
-    for name in ("normal_score", "hardneg_score", "capsid_pred", "processed_aa", "truncated"):
-        rows[-1][name] = ""
-    write_table(inputs / "prior_scores.tsv", rows, SCORE_FIELDS)
-    manifest = json.loads((inputs / "capsid-input.json").read_text())
-    manifest.update(s_model_identity=model_id, scored_proteins=2, missing_score_proteins=1, files=bind_files(inputs, INPUT_FILES))
-    manifest.pop("input_id")
-    manifest["input_id"] = identity(manifest)
-    write_json(inputs / "capsid-input.json", manifest)
-    seen = []
-    class CountingScreen(Screen):
-        def predict(self, records):
-            seen.extend(record.sequence for record in records)
-            return super().predict(records)
-    result = run_capsid_input(config, inputs, tmp_path / "gpu", screen_factory=CountingScreen, encoder_factory=Encoder)
-    assert seen == ["AAA"]
-    assert result["new_s_proteins_inferred"] == 1 and result["upstream_s_proteins_reused"] == 2
-    assert result["new_c_proteins_inferred"] == 1 and result["candidate_count"] == 2
 
 
 def test_checkv_reuse_requires_the_complete_original_search_context(tmp_path, monkeypatch):

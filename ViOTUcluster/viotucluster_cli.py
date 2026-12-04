@@ -159,9 +159,8 @@ For more information, visit: https://github.com/liusihang/ViOTUcluster
     
     # Version
     optional.add_argument(
-        '--capsid-config', help='Use S hallmarks during contig discovery and ESM2 MLM+LoRA C after vOTU analysis (JSON configuration)'
+        '--discovery-config', help='Optional CPU tools/database paths (JSON configuration)'
     )
-    optional.add_argument('--hallmark-config', help='Use S capsid hallmarks during contig discovery only (S model JSON configuration)')
     parser.add_argument(
         '-v', '--version',
         action='version',
@@ -266,8 +265,7 @@ def main(argv=None) -> int:
         max_prediction_tasks=args.max_prediction_tasks,
         tpm_tasks=args.tpm_tasks,
         assemble_jobs=args.assemble_jobs,
-        capsid_config=args.capsid_config,
-        hallmark_config=args.hallmark_config,
+        discovery_config=args.discovery_config,
         module_timeout_seconds=(
             None if args.module_timeout_hours == 0
             else args.module_timeout_hours * 3600

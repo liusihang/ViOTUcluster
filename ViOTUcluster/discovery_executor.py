@@ -1,4 +1,4 @@
-"""Bounded task execution for this pipeline's CPU/GPU dependency graph."""
+"""Bounded task execution for this pipeline's CPU dependency graph."""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 import os
@@ -15,8 +15,6 @@ class Task:
     action: object
     dependencies: tuple = ()
     cpus: int = 1
-    kind: str = "cpu"
-    ready: object = None
 
 
 class Commands:
@@ -112,7 +110,7 @@ def execute(tasks, threads, max_cpu_jobs=2, commands=None, progress=None):
     if any(task.cpus < 1 or task.cpus > threads for task in tasks):
         raise ValueError("A task's CPU request exceeds the pipeline budget")
     pending, running, results, records = list(tasks), {}, {}, []
-    pool = ThreadPoolExecutor(max_workers=max_cpu_jobs + 1)
+    pool = ThreadPoolExecutor(max_workers=max_cpu_jobs)
     began = time.monotonic()
     def perform(task):
         started = time.monotonic()
@@ -121,33 +119,26 @@ def execute(tasks, threads, max_cpu_jobs=2, commands=None, progress=None):
     try:
         while pending or running:
             used = sum(task.cpus for task in running.values())
-            cpu_jobs = sum(task.kind == "cpu" for task in running.values())
-            gpu_jobs = sum(task.kind == "gpu" for task in running.values())
+            cpu_jobs = len(running)
             for task in list(pending):
                 if (not set(task.dependencies).issubset(results) or used >= threads
-                        or (task.kind == "cpu" and cpu_jobs >= max_cpu_jobs)
-                        or (task.kind == "gpu" and gpu_jobs) or (task.ready and not task.ready())):
+                        or cpu_jobs >= max_cpu_jobs):
                     continue
                 pending.remove(task)
-                if task.kind == "cpu":
-                    ready_count = 1 + sum(candidate.kind == "cpu" and set(candidate.dependencies).issubset(results)
-                                          and (candidate.ready is None or candidate.ready()) for candidate in pending)
-                    slots = min(max_cpu_jobs - cpu_jobs, ready_count)
-                    allocation = max(1, min(task.cpus, (threads - used) // slots))
-                    task = replace(task, cpus=allocation)
-                else:
-                    task = replace(task, cpus=min(task.cpus, threads - used))
+                ready_count = 1 + sum(set(candidate.dependencies).issubset(results) for candidate in pending)
+                slots = min(max_cpu_jobs - cpu_jobs, ready_count)
+                allocation = max(1, min(task.cpus, (threads - used) // slots))
+                task = replace(task, cpus=allocation)
                 running[pool.submit(perform, task)] = task
                 used += task.cpus
-                cpu_jobs += task.kind == "cpu"
-                gpu_jobs += task.kind == "gpu"
+                cpu_jobs += 1
                 records.append({"task": task.name, "status": "running", "cpus": task.cpus,
                                 "started_seconds": round(time.monotonic() - began, 6)})
             if progress:
                 progress(records)
             if not running:
                 if pending:
-                    raise ValueError("Unresolved dependency or missing external S result: " + ", ".join(task.name for task in pending))
+                    raise ValueError("Unresolved task dependency: " + ", ".join(task.name for task in pending))
                 break
             completed, _ = wait(running, timeout=1, return_when=FIRST_COMPLETED)
             for future in completed:
@@ -175,3 +166,25 @@ def execute(tasks, threads, max_cpu_jobs=2, commands=None, progress=None):
         raise
     finally:
         pool.shutdown(wait=True)
+
+
+def run_logged(command, log, env, timeout=None):
+    """Run an isolated stage and recycle its owned descendants on timeout."""
+    Path(log).parent.mkdir(parents=True, exist_ok=True)
+    with Path(log).open("w") as handle:
+        process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        try:
+            code = process.wait(timeout=timeout)
+            if code:
+                raise subprocess.CalledProcessError(code, command)
+        except subprocess.TimeoutExpired:
+            from .pipeline import _descendant_pids, _signal_pids, _pid_exists
+            descendants = _descendant_pids(process.pid)
+            _signal_pids(descendants + [process.pid], signal.SIGTERM)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            _signal_pids([pid for pid in descendants + [process.pid] if _pid_exists(pid)], signal.SIGKILL)
+            process.wait()
+            raise
