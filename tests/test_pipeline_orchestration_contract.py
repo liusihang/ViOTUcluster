@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -40,16 +41,17 @@ class PipelineFixture:
         self.tempdir.cleanup()
 
     def make_pipeline(self, database=None):
-        return ViOTUclusterPipeline(
-            input_dir=str(self.input_dir),
-            raw_seq_dir=str(self.raw_dir),
-            output_dir=str(self.output_dir),
-            database=str(database or self.db_dir),
-            threads=8,
-            max_prediction_tasks=3,
-            tpm_tasks=2,
-            assemble_jobs=4,
-        )
+        with mock.patch("ViOTUcluster.config.multiprocessing.cpu_count", return_value=16):
+            return ViOTUclusterPipeline(
+                input_dir=str(self.input_dir),
+                raw_seq_dir=str(self.raw_dir),
+                output_dir=str(self.output_dir),
+                database=str(database or self.db_dir),
+                threads=8,
+                max_prediction_tasks=3,
+                tpm_tasks=2,
+                assemble_jobs=4,
+            )
 
     def populate_database_structure(self):
         for subdir in ("db", "ViralVerify", "checkv-db-v1.5", "genomad_db"):

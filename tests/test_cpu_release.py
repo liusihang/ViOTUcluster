@@ -10,6 +10,13 @@ from ViOTUcluster.pipeline import ViOTUclusterPipeline
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize('available,requested,effective', [(4, 8, 4), (16, 8, 8), (4, 0, 4)])
+def test_requested_threads_are_bounded_by_the_available_cpus(monkeypatch, available, requested, effective):
+    from ViOTUcluster import config
+    monkeypatch.setattr(config.multiprocessing, 'cpu_count', lambda: available)
+    assert config.get_threads(requested) == effective
+
+
 def test_main_pipeline_uses_optimized_discovery_and_cpu_downstream_by_default(tmp_path, monkeypatch):
     pipeline = ViOTUclusterPipeline(str(tmp_path), str(tmp_path), str(tmp_path / 'job'), str(tmp_path),
                                    threads=2, disable_binning=True)
