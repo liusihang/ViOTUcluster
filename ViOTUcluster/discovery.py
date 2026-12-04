@@ -72,6 +72,8 @@ def _classifier_table(config):
 def _implementation(tool):
     root = Path(__file__).parent
     paths = [root / 'shared_tools.py', root / 'native_inputs.py']
+    if tool == 'checkv':
+        paths.append(root / 'checkv_hmm.py')
     if tool == 'virsorter2':
         paths = [root / 'virsorter_native.py'] + sorted((root / '_vendor/virsorter').glob('*.py'))
         paths.append(root / '_vendor/virsorter/default_config.json')
@@ -329,9 +331,9 @@ def _cpu_tasks(output, prepared, config, paths, library, mode, groups, threads, 
             return _native_step('virsorter2', bundle, destination, args, dict(signature, library=library['signature'],
                 tax=file_digest(tax), groups=groups, native=config['_native_signatures']['virsorter']),
                 ['final-viral-score.tsv', 'final-viral-boundary.tsv', 'final-viral-combined.fa'], cpus, tax, commands)
-        # The shared HMM search dominates CPU work. Give it four shares while
-        # geNomad runs; equally splitting a 24-core node left HMM at 12 cores.
-        tasks += [Task(name + ':genomad', genomad, cpus=threads), Task(name + ':hmm', hmm, cpus=threads, weight=4),
+        # The measured HMM/geNomad CPU work ratio is about 7.5. Seven shares
+        # give a 24-core job 21 HMM cores and 3 geNomad cores at startup.
+        tasks += [Task(name + ':genomad', genomad, cpus=threads), Task(name + ':hmm', hmm, cpus=threads, weight=7),
                   Task(name + ':viralverify', vv, (name + ':hmm',)),
                   Task(name + ':virsorter2', vs, (name + ':hmm',), threads)]
     return tasks

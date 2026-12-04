@@ -5,14 +5,16 @@ import pytest
 from ViOTUcluster.discovery_executor import Task, execute
 
 
-def test_long_hmm_search_gets_more_cpu_without_oversubscribing():
+@pytest.mark.parametrize('weight,expected', [(4, {'genomad': 4, 'hmm': 20}),
+                                            (7, {'genomad': 3, 'hmm': 21})])
+def test_long_hmm_search_gets_more_cpu_without_oversubscribing(weight, expected):
     barrier = threading.Barrier(2)
     def work(cpus):
         barrier.wait(timeout=5)
         return cpus
     result, _ = execute([Task('genomad', work, cpus=24),
-                         Task('hmm', work, cpus=24, weight=4)], 24)
-    assert result == {'genomad': 4, 'hmm': 20}
+                         Task('hmm', work, cpus=24, weight=weight)], 24)
+    assert result == expected
 
 
 def test_independent_cpu_tasks_run_together_within_the_requested_thread_budget():

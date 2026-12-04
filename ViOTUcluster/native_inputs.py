@@ -130,7 +130,15 @@ def run_checkv(bundle, argv):
     link_input(proteins, temporary / "proteins/1.faa")
     write_json(output / "shared_gene_input.json", {"tool": "CheckV", "genes": str(Path(bundle).resolve()),
                "input_sha256": file_digest(options["input"]), "gene_prediction_calls": 0})
-    checkv.contamination.main(options)
+    from .checkv_hmm import search_hmms
+    original_search = checkv.utility.search_hmms
+    try:
+        # Each native caller runs in its own process. Restore the module hook
+        # even on failure, so direct Python callers do not inherit the override.
+        checkv.utility.search_hmms = search_hmms
+        checkv.contamination.main(options)
+    finally:
+        checkv.utility.search_hmms = original_search
     checkv.completeness.main(options)
     checkv.complete_genomes.main(options)
     checkv.quality_summary.main(options)
