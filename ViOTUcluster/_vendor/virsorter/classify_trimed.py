@@ -2,6 +2,7 @@
 # Source: liusihang/VirSorter2-pyhmmerAcc, deployed fixed 75e9b70 lineage.
 # Changes: callable arguments, relative imports, shared model cache; see SOURCES.json.
 from .models import load_model
+from functools import lru_cache
 import sys
 import os
 import warnings
@@ -17,10 +18,18 @@ from .config import get_default_config, set_logger
 from .utils import load_rbs_category, df_tax_per_config, parse_hallmark_hmm, parse_gff, extract_feature_gff, get_feature
 DEFAULT_CONFIG = get_default_config()
 GENE_OVERLAP_MIN = DEFAULT_CONFIG['GENE_OVERLAP_MIN']
-CLASSIFY_THREADS = int(os.environ.get('VIOTU_WORKER_THREADS', '1'))
+CLASSIFY_THREADS = 1
 TOTAL_FEATURE_LIST = list(DEFAULT_CONFIG['TOTAL_FEATURE_LIST'])
 SELECT_FEATURE_LIST = list(DEFAULT_CONFIG['SELECT_FEATURE_LIST'])
 set_logger()
+
+
+@lru_cache(maxsize=1)
+def _trim_tax(path, size, modified):
+    table = pd.read_csv(path, sep='\t', header=None, names=['orfname', 'tax', 'hmm', 'score'])
+    table['seqname'] = [name.rsplit('_', 1)[0] for name in table['orfname']]
+    table['orf_index'] = [int(name.rsplit('_', 1)[1]) for name in table['orfname']]
+    return table, dict(tuple(table.groupby('seqname', sort=False)))
 
 class clf_trim:
     """The class to process provirus extraction and trimming full seqs
@@ -55,16 +64,8 @@ class clf_trim:
 
     def load_data(self):
         self.gff_gen = parse_gff(self.gff_f)
-        df_tax_all = pd.read_csv(self.tax_f, sep='\t', header=None, names=['orfname', 'tax', 'hmm', 'score'])
-        try:
-            seqnames, indice = zip(*[orfname.rsplit('_', 1) for orfname in df_tax_all['orfname']])
-        except ValueError as e:
-            seqnames = []
-            indice = []
-        df_tax_all['seqname'] = seqnames
-        indice = [int(i) for i in indice]
-        df_tax_all['orf_index'] = indice
-        self.df_tax_all = df_tax_all
+        stat = os.stat(self.tax_f)
+        self.df_tax_all, self.tax_by_contig = _trim_tax(os.path.abspath(self.tax_f), stat.st_size, stat.st_mtime_ns)
         self.rbs_cat_d = load_rbs_category(self.rbs_cat_f)
         if self.hallmark_f != None:
             self.d_hallmark_hmm = parse_hallmark_hmm(self.hallmark_f)
@@ -107,8 +108,9 @@ class clf_trim:
         sel_orf1 = df_gff['start'] >= start
         sel_orf2 = df_gff['end'] <= end
         df_gff_sel = df_gff.loc[sel_orf1 & sel_orf2, :]
-        sel = self.df_tax_all['seqname'] == seqname
-        df_tax = self.df_tax_all.loc[sel, :]
+        df_tax = self.tax_by_contig.get(seqname)
+        if df_tax is None:
+            df_tax = self.df_tax_all.iloc[:0]
         sel = df_tax['orf_index'].isin(set(df_gff_sel['orf_index']))
         df_tax_sel = df_tax.loc[sel, :]
         if self.d_hallmark_hmm != None:
@@ -122,17 +124,24 @@ class clf_trim:
         l = get_feature(df_gff_sel, df_tax_sel, self.rbs_cat_d, sel_index_w_hallmark)
         if len(l) == 0:
             return
-        res_lis = self.model.predict_proba([l])
-        res = res_lis[0]
-        pr_full = res[1]
-        seqname_ori = seqname.rsplit('||', 1)[0]
-        self.fw.write('{}\t{}\n'.format(name, pr_full))
+        self.prediction_rows.append((name, l))
+        if len(self.prediction_rows) >= 512:
+            self.flush_predictions()
+
+    def flush_predictions(self):
+        if self.prediction_rows:
+            names, features = zip(*self.prediction_rows)
+            probabilities = self.model.predict_proba(features)
+            for name, result in zip(names, probabilities):
+                self.fw.write('{}\t{}\n'.format(name, result[1]))
+            self.prediction_rows.clear()
 
     def classify_trimmed(self):
         """Iterate through each contigs in gff and boudary list in name2loc_d for each contig to get score
         """
         mat = []
         last_seqname = None
+        self.prediction_rows = []
         with open(self.outfile, 'w') as self.fw:
             header_lis = ['seqname', self.group]
             self.fw.write('{}\n'.format('\t'.join(header_lis)))
@@ -160,6 +169,7 @@ class clf_trim:
                     for name, _lis in zip(name_lis, loc_lis):
                         start, end = _lis
                         self.process_one_contig(last_seqname, mat, start, end, name)
+            self.flush_predictions()
 CONTEXT_SETTINGS = {'help_option_names': ['-h', '--help']}
 
 def main(gff, tax, rbs, model, full_and_part_seqfile, outfile, hallmark, group):

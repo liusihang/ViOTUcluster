@@ -12,7 +12,7 @@ from .config import get_default_config
 DEFAULT_CONFIG = get_default_config()
 TOTAL_FEATURE_LIST = list(DEFAULT_CONFIG['TOTAL_FEATURE_LIST'])
 SELECT_FEATURE_LIST = list(DEFAULT_CONFIG['SELECT_FEATURE_LIST'])
-CLASSIFY_THREADS = int(os.environ.get('VIOTU_WORKER_THREADS', '1'))
+CLASSIFY_THREADS = 1
 np.random.seed(seed=99)
 cpu = CLASSIFY_THREADS
 

@@ -15,6 +15,7 @@ class Task:
     action: object
     dependencies: tuple = ()
     cpus: int = 1
+    weight: int = 1
 
 
 class Commands:
@@ -109,6 +110,8 @@ def execute(tasks, threads, max_cpu_jobs=2, commands=None, progress=None):
         raise ValueError("Duplicate task or unknown dependency")
     if any(task.cpus < 1 or task.cpus > threads for task in tasks):
         raise ValueError("A task's CPU request exceeds the pipeline budget")
+    if any(task.weight < 1 for task in tasks):
+        raise ValueError("Task CPU weights must be positive")
     pending, running, results, records = list(tasks), {}, {}, []
     pool = ThreadPoolExecutor(max_workers=max_cpu_jobs)
     began = time.monotonic()
@@ -127,7 +130,11 @@ def execute(tasks, threads, max_cpu_jobs=2, commands=None, progress=None):
                 pending.remove(task)
                 ready_count = 1 + sum(set(candidate.dependencies).issubset(results) for candidate in pending)
                 slots = min(max_cpu_jobs - cpu_jobs, ready_count)
-                allocation = max(1, min(task.cpus, (threads - used) // slots))
+                peers = [task] + [candidate for candidate in pending
+                                  if set(candidate.dependencies).issubset(results)][:slots - 1]
+                available = threads - used
+                share = available * task.weight // sum(candidate.weight for candidate in peers)
+                allocation = max(1, min(task.cpus, share, available - (slots - 1)))
                 task = replace(task, cpus=allocation)
                 running[pool.submit(perform, task)] = task
                 used += task.cpus

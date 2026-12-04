@@ -6,11 +6,13 @@
   "changes": [
     "Remove CLI decorators and process-global argv; main(argv) takes explicit argv for former argv-based helpers",
     "Replace virsorter imports with package-local scientific kernels",
-    "Cache RF models and limit their threads to the worker CPU allocation",
+    "Cache RF models per process; use one RF thread and parallelize contig chunks within the allocated CPU budget",
     "Default config frozen from active em template; DBDIR supplied by caller",
     "Index HMM rows once while preserving source row order for per-contig boundary queries",
     "Cache parsed GFF across group/classification phases",
-    "Write boundary output to the passed Python stdout stream instead of /dev/stdout"
+    "Write boundary output to the passed Python stdout stream instead of /dev/stdout",
+    "Index full-sequence classification scores once per worker/group",
+    "Index region HMM rows by exact contig and batch up to 512 region predictions, preserving output order"
   ],
   "files": {
     "utils.py": {

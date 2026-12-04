@@ -18,7 +18,7 @@ from .utils import load_rbs_category, df_tax_per_config, parse_hallmark_hmm, par
 DEFAULT_CONFIG = get_default_config()
 GROUP_DICT = DEFAULT_CONFIG['GROUP_INFO']
 GENE_OVERLAP_MIN = DEFAULT_CONFIG['GENE_OVERLAP_MIN']
-CLASSIFY_THREADS = int(os.environ.get('VIOTU_WORKER_THREADS', '1'))
+CLASSIFY_THREADS = 1  # Parallelize contigs, not the trees of each tiny prediction.
 MIN_FRAC_OF_MAX_SCORE = DEFAULT_CONFIG['MIN_FRAC_OF_MAX_SCORE']
 MIN_FRAC_OF_PEAK_SCORE = DEFAULT_CONFIG['MIN_FRAC_OF_PEAK_SCORE']
 MAX_RETRY_TIMES = DEFAULT_CONFIG['MAX_RETRY_TIMES']
@@ -78,6 +78,8 @@ class provirus(object):
             decoy_lis = [i for i in df.columns if i.startswith('decoy')]
             df = df.drop(decoy_lis, axis=1)
             self.df_fullseq_clf = df
+            self.fullseq_names = set(df['seqname'])
+            self.fullseq_scores = df.set_index('seqname')
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore', category=DeprecationWarning)
             warnings.filterwarnings('ignore', category=FutureWarning)
@@ -223,12 +225,9 @@ class provirus(object):
             MIN_GENOME_SIZE = DEFAULT_MIN_GENOME_SIZE
         if self.fullseq_clf_f != None:
             seqname_ori = seqname.rsplit('||', 1)[0]
-            seqname_st = set(self.df_fullseq_clf['seqname'].unique())
-            if not seqname_ori in seqname_st:
+            if not seqname_ori in self.fullseq_names:
                 return
-            _df = self.df_fullseq_clf
-            _df.index = _df['seqname']
-            _df = _df.drop(['seqname'], axis=1)
+            _df = self.fullseq_scores
             pr_full = _df.at[seqname_ori, self.group]
             if isinstance(pr_full, np.ndarray):
                 mes = f'multiple contigs named {seqname_ori} found in data and are ignored; please make sure each contig has unique names.'

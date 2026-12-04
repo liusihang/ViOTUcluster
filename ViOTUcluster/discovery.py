@@ -329,7 +329,9 @@ def _cpu_tasks(output, prepared, config, paths, library, mode, groups, threads, 
             return _native_step('virsorter2', bundle, destination, args, dict(signature, library=library['signature'],
                 tax=file_digest(tax), groups=groups, native=config['_native_signatures']['virsorter']),
                 ['final-viral-score.tsv', 'final-viral-boundary.tsv', 'final-viral-combined.fa'], cpus, tax, commands)
-        tasks += [Task(name + ':genomad', genomad, cpus=threads), Task(name + ':hmm', hmm, cpus=threads),
+        # The shared HMM search dominates CPU work. Give it four shares while
+        # geNomad runs; equally splitting a 24-core node left HMM at 12 cores.
+        tasks += [Task(name + ':genomad', genomad, cpus=threads), Task(name + ':hmm', hmm, cpus=threads, weight=4),
                   Task(name + ':viralverify', vv, (name + ':hmm',)),
                   Task(name + ':virsorter2', vs, (name + ':hmm',), threads)]
     return tasks

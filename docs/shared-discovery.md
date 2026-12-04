@@ -94,6 +94,19 @@ A single ready task may use all available threads. Failed tasks stop dependent
 work and cancel sibling commands. Main-stage timeouts recycle owned process
 trees. Task allocations and start/end times are recorded in JSON.
 
+The shared HMM search receives four CPU shares while geNomad receives one.
+For one sample with 24 threads and two task slots this starts geNomad with
+4 threads and HMM with 20, rather than splitting them equally. Allocations
+remain fixed for a running external search. This favors the longer HMM task
+without exceeding the total budget.
+
+VirSorter2 region processing uses a bounded process pool over contig chunks.
+Each process caches parsed inputs and models; its RF predictions use one
+thread. Region rescoring submits batches of up to 512 feature vectors instead
+of creating a tree-thread pool for every region. Chunk outputs are merged in
+the original contig order before the existing group/boundary merge kernels.
+The same route runs serially for small inputs or a one-thread budget.
+
 ## Shared work and reuse
 
 * Pyrodigal-gv 0.3.2 / Pyrodigal 3.6.3 predicts genes once per exact DNA sequence
