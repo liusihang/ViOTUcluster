@@ -1,6 +1,7 @@
 """Bounded task execution for this pipeline's CPU dependency graph."""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
+from fractions import Fraction
 import os
 from pathlib import Path
 import signal
@@ -16,6 +17,23 @@ class Task:
     dependencies: tuple = ()
     cpus: int = 1
     weight: int = 1
+    elastic: bool = False
+    on_resize: object = None
+
+
+def allocate_cpus(tasks, budget, minimum=None):
+    """Distribute whole CPUs jointly, respecting per-task bounds and weights."""
+    minimum = minimum or {}
+    allocations = {task.name: minimum.get(task.name, 1) for task in tasks}
+    if sum(allocations.values()) > budget:
+        raise ValueError('CPU budget is smaller than the required task minima')
+    for _ in range(budget - sum(allocations.values())):
+        eligible = [task for task in tasks if allocations[task.name] < task.cpus]
+        if not eligible:
+            break
+        task = min(eligible, key=lambda task: Fraction(allocations[task.name], task.weight))
+        allocations[task.name] += 1
+    return allocations
 
 
 class Commands:
@@ -112,6 +130,9 @@ def execute(tasks, threads, max_cpu_jobs=2, commands=None, progress=None):
         raise ValueError("A task's CPU request exceeds the pipeline budget")
     if any(task.weight < 1 for task in tasks):
         raise ValueError("Task CPU weights must be positive")
+    if any(task.elastic and not callable(task.on_resize) for task in tasks):
+        raise ValueError('An elastic task requires a CPU resize callback')
+    requested = {task.name: task for task in tasks}
     pending, running, results, records = list(tasks), {}, {}, []
     pool = ThreadPoolExecutor(max_workers=max_cpu_jobs)
     began = time.monotonic()
@@ -123,24 +144,40 @@ def execute(tasks, threads, max_cpu_jobs=2, commands=None, progress=None):
         while pending or running:
             used = sum(task.cpus for task in running.values())
             cpu_jobs = len(running)
-            for task in list(pending):
-                if (not set(task.dependencies).issubset(results) or used >= threads
-                        or cpu_jobs >= max_cpu_jobs):
-                    continue
+            ready = [task for task in pending if set(task.dependencies).issubset(results)]
+            slots = min(max_cpu_jobs - cpu_jobs, threads - used, len(ready))
+            admitted = ready[:slots]
+            allocations = allocate_cpus(admitted, threads - used) if admitted else {}
+            for task in admitted:
                 pending.remove(task)
-                ready_count = 1 + sum(set(candidate.dependencies).issubset(results) for candidate in pending)
-                slots = min(max_cpu_jobs - cpu_jobs, ready_count)
-                peers = [task] + [candidate for candidate in pending
-                                  if set(candidate.dependencies).issubset(results)][:slots - 1]
-                available = threads - used
-                share = available * task.weight // sum(candidate.weight for candidate in peers)
-                allocation = max(1, min(task.cpus, share, available - (slots - 1)))
+                allocation = allocations[task.name]
                 task = replace(task, cpus=allocation)
+                if task.elastic:
+                    task.on_resize(allocation)
                 running[pool.submit(perform, task)] = task
                 used += task.cpus
                 cpu_jobs += 1
                 records.append({"task": task.name, "status": "running", "cpus": task.cpus,
+                                "cpu_allocations": [{"cpus": task.cpus,
+                                    "seconds": round(time.monotonic() - began, 6)}],
                                 "started_seconds": round(time.monotonic() - began, 6)})
+            # Admit ready work first, then let live HMM model queues consume
+            # otherwise idle CPUs. Allocations only grow within a task's life:
+            # no CPU is reclaimed while its current model is still computing.
+            elastic = [task for task in running.values() if task.elastic]
+            if used < threads and elastic:
+                minima = {task.name: task.cpus for task in elastic}
+                grown = allocate_cpus([requested[task.name] for task in elastic],
+                    threads - used + sum(minima.values()), minima)
+                for future, task in list(running.items()):
+                    if task.elastic and grown[task.name] > task.cpus:
+                        allocation = grown[task.name]
+                        task.on_resize(allocation)
+                        running[future] = replace(task, cpus=allocation)
+                        record = next(row for row in records if row['task'] == task.name)
+                        record['cpus'] = allocation
+                        record['cpu_allocations'].append({'cpus': allocation,
+                            'seconds': round(time.monotonic() - began, 6)})
             if progress:
                 progress(records)
             if not running:

@@ -114,7 +114,7 @@ def _prepare_library_locked(sources, output):
     return manifest
 
 
-def search_library(library, proteins, output, threads=1):
+def search_library(library, proteins, output, threads=1, cpu_budget=None):
     import pyhmmer
     library, proteins, output = Path(library), Path(proteins), Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -138,13 +138,16 @@ def search_library(library, proteins, output, threads=1):
             targets = pyhmmer.easel.DigitalSequenceBlock(pyhmmer.easel.Alphabet.amino())
         count = 0
         blocks = {}
+        worker_pool = {}
         temporary = output / "hits.tsv.tmp"
         with temporary.open("w", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=HIT_FIELDS, delimiter="\t")
             writer.writeheader()
             if targets:
                 with pyhmmer.plan7.HMMFile(str(library / "models.hmm")) as queries:
-                    for hits in pyhmmer.hmmer.hmmsearch(queries, targets, cpus=threads, **SEARCH_OPTIONS):
+                    from .elastic_hmm import HMMSearch
+                    search = HMMSearch(queries, targets, threads, cpu_budget, **SEARCH_OPTIONS)
+                    for hits in search:
                         offset, local_count = handle.tell(), 0
                         for hit in hits:
                             domains = []
@@ -164,9 +167,11 @@ def search_library(library, proteins, output, threads=1):
                             local_count += 1
                         if local_count:
                             blocks[hits.query_name.decode()] = {"offset": offset, "rows": local_count}
+                    worker_pool = search.stats
         os.replace(temporary, output / "hits.tsv")
         _json_write(output / "blocks.json", blocks)
         summary.update({"status": "completed", "target_orfs": len(targets), "hit_rows": count,
+                        "worker_pool": worker_pool,
                         "unique_models": manifest["unique_models"], "elapsed_seconds": round(time.monotonic() - started, 3)})
         _json_write(receipt, summary)
         return summary
@@ -232,11 +237,12 @@ def main(argv=None):
     search.add_argument("--proteins", required=True)
     search.add_argument("--output", required=True)
     search.add_argument("--threads", type=int, default=1)
+    search.add_argument("--cpu-budget", help="Live CPU allocation written by the discovery scheduler")
     args = parser.parse_args(argv)
     if args.command == "prepare":
         result = prepare_library(database_sources(args.virsorter_db, args.viralverify_hmm), args.output)
     else:
-        result = search_library(args.library, args.proteins, args.output, args.threads)
+        result = search_library(args.library, args.proteins, args.output, args.threads, args.cpu_budget)
     print(json.dumps(result, indent=2))
 
 

@@ -94,11 +94,30 @@ A single ready task may use all available threads. Failed tasks stop dependent
 work and cancel sibling commands. Main-stage timeouts recycle owned process
 trees. Task allocations and start/end times are recorded in JSON.
 
-The shared HMM search receives seven CPU shares while geNomad receives one.
-For one sample with 24 threads and two task slots this starts geNomad with
-3 threads and HMM with 21, rather than splitting them equally. Allocations
-remain fixed for a running external search. This favors the longer HMM task
-without exceeding the total budget.
+Ready tasks receive whole CPU threads jointly, respecting each task's cap.
+The default geNomad/HMM pair has equal startup shares: 12 threads start 6+6,
+24 start 12+12, and a one-thread budget runs the branches serially. No
+sample-specific HMM/geNomad weight is required.
+
+After admitting ready tasks, the scheduler offers otherwise idle CPUs to
+running HMM model queues. For a single 24-thread sample, geNomad finishing
+releases its 12 threads and the HMM queue grows from 12 to 24 without
+restarting or reloading the target proteins. Additional ready samples take
+priority over growing an existing queue. The sum of task allocations remains
+within the requested total, including when several HMM queues are active.
+
+Running HMM allocations only grow; active models never have CPUs forcibly
+reclaimed. Fixed native commands keep their startup thread allocation.
+The queue uses one public PyHMMER `Pipeline` per worker, clears it after each
+model, preserves the full ORF multiset, and emits model results in original
+query order. Failure or cancellation wakes waiting workers and closes the
+queue. The internal `SharedHMM/<sample>/cpu_budget.json` controls admission;
+users continue setting only the normal total-thread and task-count options.
+
+`Discovery/tasks.json` records task `cpu_allocations`. Shared HMM
+`search.json` records `worker_pool.initial_threads`, `peak_active_queries`
+and the observed allocation history. A reused completed search does not
+execute the pool again.
 
 VirSorter2 region processing uses a bounded process pool over contig chunks.
 Each process caches parsed inputs and models; its RF predictions use one

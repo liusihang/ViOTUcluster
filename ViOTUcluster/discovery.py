@@ -272,6 +272,7 @@ def _cpu_tasks(output, prepared, config, paths, library, mode, groups, threads, 
         name = sample['sample']
         bundle, root, search = output / 'SharedGenes' / name, output / 'Discovery' / name, output / 'SharedHMM' / name
         fasta = output / sample['fasta']
+        hmm_budget = search / 'cpu_budget.json'
         signature = {'genes': file_digest(bundle / 'proteins.faa'), 'contigs': sample['input_sha256']}
         if not sample['genes']['contigs']:
             def empty(cpus, root=root, name=name):
@@ -301,10 +302,14 @@ def _cpu_tasks(output, prepared, config, paths, library, mode, groups, threads, 
                 dict(signature, native=config['_native_signatures']['genomad'], mode=mode),
                 [name + '_summary/' + name + '_virus_summary.tsv', name + '_summary/' + name + '_plasmid_summary.tsv'], cpus,
                 commands=commands)
-        def hmm(cpus, bundle=bundle, root=root, search=search):
+        def resize_hmm(cpus, path=hmm_budget):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _json_write(path, {'threads': cpus})
+        def hmm(cpus, bundle=bundle, root=root, search=search, budget=hmm_budget):
             command = [sys.executable, '-m', 'ViOTUcluster.shared_hmm', 'search', '--library', str(paths['library']),
-                       '--proteins', str(bundle / 'proteins.faa'), '--output', str(search), '--threads', str(cpus)]
-            env = _runtime_env(cpus)
+                       '--proteins', str(bundle / 'proteins.faa'), '--output', str(search), '--threads', str(threads),
+                       '--cpu-budget', str(budget)]
+            env = _runtime_env(1)
             env['CUDA_VISIBLE_DEVICES'] = ''
             commands.run(command, search / 'search.log', env)
             search_info = json.loads((search / 'search.json').read_text())
@@ -331,9 +336,8 @@ def _cpu_tasks(output, prepared, config, paths, library, mode, groups, threads, 
             return _native_step('virsorter2', bundle, destination, args, dict(signature, library=library['signature'],
                 tax=file_digest(tax), groups=groups, native=config['_native_signatures']['virsorter']),
                 ['final-viral-score.tsv', 'final-viral-boundary.tsv', 'final-viral-combined.fa'], cpus, tax, commands)
-        # The measured HMM/geNomad CPU work ratio is about 7.5. Seven shares
-        # give a 24-core job 21 HMM cores and 3 geNomad cores at startup.
-        tasks += [Task(name + ':genomad', genomad, cpus=threads), Task(name + ':hmm', hmm, cpus=threads, weight=7),
+        tasks += [Task(name + ':genomad', genomad, cpus=threads),
+                  Task(name + ':hmm', hmm, cpus=threads, elastic=True, on_resize=resize_hmm),
                   Task(name + ':viralverify', vv, (name + ':hmm',)),
                   Task(name + ':virsorter2', vs, (name + ':hmm',), threads)]
     return tasks
